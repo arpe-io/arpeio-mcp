@@ -25,6 +25,9 @@ from .validators import (
     ApplicationIntent,
     BoolFormat,
     BACKUP_TYPES,
+    BACKUP_MSSQL_CHANGE_READ_MODES,
+    backup_driver_option,
+    names_log_backups,
 )
 from src.base.error_patterns import diagnose_cli_error
 from src.base.command_line import command_input_schema, join_command, parse_command
@@ -99,10 +102,22 @@ def _build_export_explanation(request: ExportRequest) -> str:
             "query" if request.source.query
             else f"table {request.source.schema + '.' if request.source.schema else ''}{request.source.table}"
         )
-        parts.append(
-            f"Read {what} from {request.source.type} backup files "
-            f"'{request.source.database}' in {request.source.server or '(no directory)'}"
-        )
+        read_mode = backup_driver_option(request.source.connect_string, "read_mode")
+        if read_mode in BACKUP_MSSQL_CHANGE_READ_MODES:
+            parts.append(
+                f"Read the changes of {what} ({read_mode}) from the log backups named in "
+                f"the connection string (adbc.arpemsbackup.path / file)"
+            )
+        else:
+            parts.append(
+                f"Read {what} from {request.source.type} backup files "
+                f"'{request.source.database}' in {request.source.server or '(no directory)'}"
+            )
+            if request.source.type == "backup_mssql" and names_log_backups(request.source.database):
+                parts.append(
+                    "Apply the log backups (.trn): the table as it is at the end of the "
+                    "last one (FastBCP 1.7.5+)"
+                )
     elif request.source.query:
         server_info = (
             f" ({request.source.server}/{request.source.database})"
@@ -191,7 +206,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             "type": {
                                 "type": "string",
                                 "enum": [e.value for e in SourceConnectionType],
-                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). ADBC types 'adbc_mssql' (1.0+), 'adbc_pgsql' (1.1+), 'adbc_oracle' (1.2+), 'adbc_netezza' (1.3+), 'adbc_teradata' (1.4+) and 'adbc_db2' (1.7+, IBM Db2, no IBM client needed) read through the Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2) and write parquet output only. 'backup_mssql' (1.5+, SQL Server .bak files: full, differential, encrypted) and 'backup_rman' (1.6+, Oracle RMAN backup sets: full, incremental from 1.6.8) read backups without restoring them: parquet only, method None or Physical.",
+                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). ADBC types 'adbc_mssql' (1.0+), 'adbc_pgsql' (1.1+), 'adbc_oracle' (1.2+), 'adbc_netezza' (1.3+), 'adbc_teradata' (1.4+) and 'adbc_db2' (1.7+, IBM Db2, no IBM client needed) read through the Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2) and write parquet output only. 'backup_mssql' (1.5+, SQL Server backup files: full, differential, encrypted; log backups .trn applied from 1.7.5) and 'backup_rman' (1.6+, Oracle RMAN backup sets: full, incremental from 1.6.8) read backups without restoring them: parquet only, method None or Physical.",
                             },
                             "server": {
                                 "type": "string",
@@ -199,7 +214,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             },
                             "database": {
                                 "type": "string",
-                                "description": "Database name (required by adbc_db2). For backup_mssql: the backup file names or patterns in the server directory, separated by ';' (e.g. 'sales_full.bak;sales_diff.bak', 'tpch_*.bak'). For backup_rman: the backup piece names, paths or patterns, separated by ';' ('full_*'; FastBCP 1.6.8+: 'l0/*;l1/**', '**').",
+                                "description": "Database name (required by adbc_db2). For backup_mssql: the backup file names or patterns in the server directory, separated by ';' (e.g. 'sales_full.bak;sales_diff.bak', 'tpch_*.bak'); FastBCP 1.7.5+: log backups too, applied so that the table is read as it is at the end of the last one ('sales_full.bak;sales_log_*.trn'; a pattern such as '*' also applies the .trn files it matches: '*.bak' reads without the log), and paths and '**' as for backup_rman. Leave it empty ('') when connect_string gives adbc.arpemsbackup.path and adbc.arpemsbackup.file. For backup_rman: the backup piece names, paths or patterns, separated by ';' ('full_*'; FastBCP 1.6.8+: 'l0/*;l1/**', '**').",
                             },
                             "schema": {
                                 "type": "string",
@@ -222,7 +237,17 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             },
                             "connect_string": {
                                 "type": "string",
-                                "description": "Full connection string (alternative to server/user/password)",
+                                "description": (
+                                    "Full connection string (alternative to server/user/password). "
+                                    "backup_mssql / backup_rman: driver options only, next to server and database, "
+                                    "e.g. 'adbc.arpemsbackup.restore_log=true' (FastBCP 1.7.4+: the table at the end of the log; "
+                                    "'false' reads without it, whatever the .trn files). To read the changes of a table "
+                                    "from SQL Server log backups (1.7.3+, method None, never with the log applied), give the "
+                                    "directory and the files here and leave server and database empty: "
+                                    "'adbc.arpemsbackup.path=/var/opt/mssql/backup;"
+                                    "adbc.arpemsbackup.file=\"sales_full.bak;sales_log_1.trn\";"
+                                    "adbc.arpemsbackup.read_mode=changes' (changes, net_changes or deletes)."
+                                ),
                             },
                             "dsn": {
                                 "type": "string",
@@ -510,6 +535,11 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                         "Physical", "Ctid", "Rowid", "Physloc", "NZDataSlice"
                     ) and not (source_args.get("schema") and source_args.get("table")):
                         suggested_method = "None"
+                    # The changes of a table (backup_mssql read_mode) are read on one thread
+                    if backup_driver_option(
+                        source_args.get("connect_string"), "read_mode"
+                    ) in BACKUP_MSSQL_CHANGE_READ_MODES:
+                        suggested_method = "None"
                     if suggested_method != "None":
                         if "options" not in arguments:
                             arguments["options"] = {}
@@ -794,6 +824,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "## Notes:",
                 "- ADBC (adbc_*) and backup (backup_mssql, backup_rman) connection types write parquet only; the other sources support all output formats",
                 "- backup_mssql / backup_rman: `server` is the backup directory, `database` the backup files; methods None or Physical only",
+                "- backup_mssql (1.7.5+): log backups (`.trn`) named in `database` are applied: the table as it is at the end of the last one",
                 "- Connection types, parallel methods and the other enumerated values are case-insensitive since FastBCP 1.7; the MCP always emits the canonical spelling, which older versions require",
                 "- Parallelism method availability depends on source database type",
                 "- Cloud storage targets require a cloud_profile configuration",
@@ -999,7 +1030,18 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "no SQL Server needed; parquet output only\n"
                 "- `server` is the directory of the backups; `database` names the files: a name, a pattern "
                 "(`tpch_*.bak`) or a `;`-separated list, striped sets and a full backup with its differentials "
-                "(1.6.7+) included\n"
+                "(1.6.7+) included; since 1.7.5, paths and `**` as for `backup_rman`\n"
+                "- **Log backups** (1.7.5+): add the `.trn` files to `database` (`sales_full.bak;sales_log_*.trn`): "
+                "the table is read as it is at the end of the last log backup. A pattern such as `*` applies the "
+                "`.trn` files it matches: `*.bak` reads without the log. `FASTBCP_APPLY_SOURCEDB_LOGS=true` "
+                "applies the log the `.bak` files hold; `adbc.arpemsbackup.restore_log=true|false` in "
+                "`connect_string` (1.7.4+) wins over both. What cannot be replayed (a transaction still open at the "
+                "end of the log, a bulk load under `BULK_LOGGED`, the log of a TDE database) fails the export, "
+                "naming it\n"
+                "- **Changes of a table** (1.7.3+), for incremental loads: `adbc.arpemsbackup.read_mode` = "
+                "`changes`, `net_changes` or `deletes` in `connect_string`, with `adbc.arpemsbackup.path` and "
+                "`adbc.arpemsbackup.file` there too (`server` and `database` empty); method `None`; the table needs "
+                "a primary key; keep the highest `__commit_lsn` for the next run\n"
                 "- No login: encrypted or TDE backups (1.6.6+) take the certificate's private key file in `user` "
                 "and its password in `password`\n"
                 "- **Parallelism**: `Physical` (resolves to Pages; needs schema and table) or `None`; no other method\n"

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.16] - 2026-12-03
+
+### Added
+
+- **FastBCP 1.7.3 to 1.7.5 support: SQL Server log backups with `backup_mssql`**. New registry entries `1.7.3.0`, `1.7.4.0` and `1.7.5.0`, now the latest known version. The README says "up to 1.7.5".
+  - **Log backups** (1.7.5): `.trn` files named in `database` are applied, so the table is read as it is at the end of the last log backup. The `database` description gives the form (`sales_full.bak;sales_log_*.trn`) and warns that a pattern such as `*` also applies the `.trn` files it matches (`*.bak` reads without the log). `database` also takes paths and `**`, as for `backup_rman`. The preview explanation says when log backups are applied.
+  - **The log held in the `.bak` files**: `FASTBCP_APPLY_SOURCEDB_LOGS=true` (1.7.5) and `adbc.arpemsbackup.restore_log=true|false` in `connect_string` (1.7.4), which wins over the `.trn` files and the variable, are described in the tool schema, the workflow tips and the server instructions.
+  - **The changes of a table** (1.7.3): `adbc.arpemsbackup.read_mode` = `changes`, `net_changes` or `deletes` in `connect_string`. As in the docs, the directory and the files can then be given as driver options (`adbc.arpemsbackup.path`, `adbc.arpemsbackup.file`), with `server` and `database` left empty: the preview no longer asks for them. A read mode with another method than `None`, or with `restore_log=true`, is refused, and the preview no longer auto-suggests `Physical` for it.
+  - Version-compatibility warnings: `.trn` files or paths in the `backup_mssql` `database` against a binary older than 1.7.5, `restore_log` older than 1.7.4, `read_mode` older than 1.7.3. `action="version"` capabilities gain `supports_backup_mssql_changes`, `supports_backup_mssql_restore_log` and `supports_backup_mssql_log_backups`.
+  - The server instructions gain a "`backup_mssql` and the SQL Server transaction log" section: what cannot be replayed fails the export, naming it (a transaction still open at the end of the log, a bulk load under `BULK_LOGGED`, the log of a TDE database, an encrypted log backup without its key).
+
 ## [0.3.15] - 2026-11-24
 
 ### Added

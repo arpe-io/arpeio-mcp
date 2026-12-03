@@ -8,6 +8,8 @@ to their known capabilities, plus a compatibility check function.
 from dataclasses import dataclass, replace
 from typing import Dict, FrozenSet, Optional
 
+from .validators import backup_driver_option, has_backup_paths, names_log_backups
+
 
 @dataclass(frozen=True)
 class VersionCapabilities:
@@ -27,6 +29,15 @@ class VersionCapabilities:
     supports_backup_encryption: bool = False
     # backup_rman --database takes paths and the ** pattern (1.6.8+)
     supports_backup_rman_paths: bool = False
+    # backup_mssql reads the changes of a table from log backups:
+    # adbc.arpemsbackup.read_mode in --sourceconnectstring (1.7.3+)
+    supports_backup_mssql_changes: bool = False
+    # backup_mssql applies the log: adbc.arpemsbackup.restore_log=true in
+    # --sourceconnectstring (1.7.4+)
+    supports_backup_mssql_restore_log: bool = False
+    # backup_mssql applies the log backups (.trn) named in --database, reads
+    # FASTBCP_APPLY_SOURCEDB_LOGS, and its --database takes paths and ** (1.7.5+)
+    supports_backup_mssql_log_backups: bool = False
 
 
 # First FastBCP release accepting each ADBC connection type
@@ -642,6 +653,20 @@ VERSION_REGISTRY["1.6.8.0"] = _extends(
 # 1.7: IBM Db2 (adbc_db2, ArpeDb2); enumerated values case-insensitive;
 # hanaexport removed (refused by --connectiontype long before).
 VERSION_REGISTRY["1.7.0.0"] = _extends(VERSION_REGISTRY["1.6.8.0"], ["adbc_db2"])
+# 1.7.3: the changes of a table read from SQL Server log backups
+# (adbc.arpemsbackup.read_mode = changes, net_changes or deletes).
+VERSION_REGISTRY["1.7.3.0"] = _extends(
+    VERSION_REGISTRY["1.7.0.0"], supports_backup_mssql_changes=True
+)
+# 1.7.4: the table at the end of the log (adbc.arpemsbackup.restore_log=true).
+VERSION_REGISTRY["1.7.4.0"] = _extends(
+    VERSION_REGISTRY["1.7.3.0"], supports_backup_mssql_restore_log=True
+)
+# 1.7.5: log backups (.trn) in the backup_mssql --database are applied;
+# FASTBCP_APPLY_SOURCEDB_LOGS; that --database takes paths and ** as backup_rman.
+VERSION_REGISTRY["1.7.5.0"] = _extends(
+    VERSION_REGISTRY["1.7.4.0"], supports_backup_mssql_log_backups=True
+)
 
 
 def check_version_compatibility(
@@ -679,13 +704,15 @@ def check_version_compatibility(
                 f"Encrypted SQL Server backups (private key file in --sourceuser) "
                 f"require FastBCP 1.6.6.0+, but detected version is {ver_str}"
             )
-    elif source_type == "backup_rman" and _is_rman_path_pattern(source.get("database")):
+    elif source_type == "backup_rman" and has_backup_paths(source.get("database")):
         if not capabilities.supports_backup_rman_paths:
             warnings.append(
                 f"backup_rman --database with paths or the '**' pattern requires "
                 f"FastBCP 1.6.8.0+ (incremental RMAN backups), but detected version "
                 f"is {ver_str}: give file names or patterns of the --server directory"
             )
+    if source_type == "backup_mssql" and source_type in capabilities.source_types:
+        warnings.extend(_backup_mssql_log_warnings(source, capabilities, ver_str))
 
     # Enumerated values are case-insensitive since FastBCP 1.7; the MCP
     # normalizes them to the canonical spelling, so compare the same way here.
@@ -724,11 +751,36 @@ def _canonical_method(method) -> Optional[str]:
     return method
 
 
-def _is_rman_path_pattern(database) -> bool:
-    """Whether a backup_rman --database uses paths or ** (FastBCP 1.6.8+)."""
-    if not isinstance(database, str):
-        return False
-    return any(sep in database for sep in ("/", "\\", "**"))
+def _backup_mssql_log_warnings(source: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """Log backups, paths and the log driver options of backup_mssql (1.7.3 to 1.7.5)."""
+    warnings = []
+    database = source.get("database")
+    connect_string = source.get("connect_string")
+    if names_log_backups(database) and not capabilities.supports_backup_mssql_log_backups:
+        warnings.append(
+            f"Log backups (.trn) in the backup_mssql --database are applied by "
+            f"FastBCP 1.7.5.0+, but detected version is {ver_str}: upgrade to read "
+            f"the table as it is at the end of the last log backup"
+        )
+    if has_backup_paths(database) and not capabilities.supports_backup_mssql_log_backups:
+        warnings.append(
+            f"backup_mssql --database with paths or the '**' pattern requires "
+            f"FastBCP 1.7.5.0+, but detected version is {ver_str}: give file names "
+            f"or patterns of the --server directory"
+        )
+    read_mode = backup_driver_option(connect_string, "read_mode")
+    if read_mode is not None and not capabilities.supports_backup_mssql_changes:
+        warnings.append(
+            f"adbc.arpemsbackup.read_mode (the changes of a table, read from the log "
+            f"backups) requires FastBCP 1.7.3.0+, but detected version is {ver_str}"
+        )
+    restore_log = backup_driver_option(connect_string, "restore_log")
+    if restore_log is not None and not capabilities.supports_backup_mssql_restore_log:
+        warnings.append(
+            f"adbc.arpemsbackup.restore_log (the table at the end of the log) requires "
+            f"FastBCP 1.7.4.0+, but detected version is {ver_str}"
+        )
+    return warnings
 
 
 _ALL_METHODS = sorted(

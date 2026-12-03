@@ -66,6 +66,9 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_config_file": caps.supports_config_file,
             "supports_backup_encryption": caps.supports_backup_encryption,
             "supports_backup_rman_paths": caps.supports_backup_rman_paths,
+            "supports_backup_mssql_changes": caps.supports_backup_mssql_changes,
+            "supports_backup_mssql_restore_log": caps.supports_backup_mssql_restore_log,
+            "supports_backup_mssql_log_backups": caps.supports_backup_mssql_log_backups,
         }
 
     def build_command(
@@ -353,7 +356,7 @@ def get_supported_formats() -> Dict[str, Any]:
             "ADBC (adbc_mssql 1.0+, adbc_pgsql 1.1+, adbc_oracle 1.2+, adbc_netezza 1.3+, adbc_teradata 1.4+, adbc_db2 1.7+)": [
                 "parquet",
             ],
-            "SQL Server backup files .bak (backup_mssql 1.5+: full, differential, encrypted / TDE)": [
+            "SQL Server backup files .bak / .trn (backup_mssql 1.5+: full, differential, encrypted / TDE; log backups 1.7.5+)": [
                 "parquet",
             ],
             "Oracle RMAN backup sets (backup_rman 1.6+: full, incremental from 1.6.8)": [
