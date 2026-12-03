@@ -225,7 +225,7 @@ class TestVersionDetector:
         caps = detector.capabilities
 
         # Should get the latest known capabilities
-        assert caps == VERSION_REGISTRY["1.7.0.0"]
+        assert caps == VERSION_REGISTRY["1.7.5.0"]
 
     @patch("src.base.version_detector.subprocess.run")
     def test_capabilities_patch_version_resolves_to_minor(self, mock_run):
@@ -260,7 +260,7 @@ class TestVersionDetector:
         caps = detector.capabilities
 
         # Should fall back to latest known
-        assert caps == VERSION_REGISTRY["1.7.0.0"]
+        assert caps == VERSION_REGISTRY["1.7.5.0"]
 
     def test_registry_0291_source_completeness(self):
         """Test that 0.29.1.0 registry has all expected source types."""
@@ -479,9 +479,9 @@ class TestAdbcVersionGating:
         )
         assert warnings == []
 
-    def test_latest_registry_entry_is_1_7(self):
+    def test_latest_registry_entry_is_1_7_5(self):
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.7.0.0"
+        assert latest == "1.7.5.0"
 
 
 def _ver(version: str) -> ToolVersion:

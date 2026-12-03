@@ -130,6 +130,32 @@ credentials. Parquet output only; parallel methods **None** and **Physical** \
 `SELECT * | col1, col2, ... FROM [schema.]table` (`backup_rman`: \
 `[[container.]owner.]table`).
 
+`backup_mssql` and the SQL Server transaction log (FastBCP 1.7.3 to 1.7.5):
+
+- **Log backups** (1.7.5+): name the `.trn` files in `database` with the full \
+backup they follow (and its differential): the table is read **as it is at the \
+end of the last log backup**, as a `RESTORE` would give it. A pattern such as \
+`*` also applies the `.trn` files it matches: `*.bak` reads without the log. \
+`database` also takes paths and `**` (1.7.5+), as for `backup_rman`.
+- **The log held in the `.bak` files** (1.7.5+): applied only with the \
+environment variable `FASTBCP_APPLY_SOURCEDB_LOGS=true` (set it before running \
+FastBCP; the MCP does not set environment variables). \
+`adbc.arpemsbackup.restore_log=true` or `false` in `connect_string` (1.7.4+) \
+wins over the `.trn` files and the variable.
+- What cannot be replayed **fails the export, naming it**: a transaction still \
+open at the end of the log (without accelerated database recovery), a \
+`CREATE` / `DROP` / `ALTER` still open, a bulk load in the `BULK_LOGGED` \
+recovery model, the log of a TDE database, a log backup `WITH ENCRYPTION` \
+without its key.
+- **The changes of a table** (1.7.3+), for an incremental load: \
+`adbc.arpemsbackup.read_mode` = `changes`, `net_changes` or `deletes` in \
+`connect_string`, with the directory and the files as driver options \
+(`adbc.arpemsbackup.path=...;adbc.arpemsbackup.file="full.bak;log_1.trn"`) and \
+`server` / `database` left empty; method **None**; never with the log applied. \
+The rows start with `__action` (`I`, `U`, `D`), `__commit_lsn`, `__lsn` and \
+`__commit_time`: keep the highest `__commit_lsn` for the next run. The table \
+needs a primary key.
+
 FastBCP 1.7+ accepts connection types, parallel methods and the other \
 enumerated values in any case. Use the spellings listed in the tool schemas: \
 the MCP always emits the canonical spelling, which FastBCP < 1.7 requires.

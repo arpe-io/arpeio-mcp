@@ -134,6 +134,44 @@ BACKUP_QUERY_FORMS = {
     ),
 }
 
+# backup_mssql read modes that read the changes committed in the log backups
+# instead of the rows of the table (adbc.arpemsbackup.read_mode, FastBCP 1.7.3+).
+BACKUP_MSSQL_CHANGE_READ_MODES = frozenset(["changes", "net_changes", "deletes"])
+
+
+def backup_driver_option(connect_string: Optional[str], name: str) -> Optional[str]:
+    """Value of the driver option ``adbc.arpemsbackup.<name>`` in a backup_mssql
+    --sourceconnectstring, lower-cased and unquoted, or None when it is absent."""
+    if not connect_string:
+        return None
+    match = re.search(
+        rf'(?:^|;)\s*adbc\.arpemsbackup\.{re.escape(name)}\s*=\s*("[^"]*"|[^;]*)',
+        connect_string,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return match.group(1).strip().strip('"').strip().lower()
+
+
+def backup_database_entries(database: Optional[str]) -> list:
+    """The entries of a backup --database: names, paths or patterns separated by ';'."""
+    if not isinstance(database, str):
+        return []
+    return [entry.strip() for entry in database.split(";") if entry.strip()]
+
+
+def names_log_backups(database: Optional[str]) -> bool:
+    """Whether a backup_mssql --database names log backups (.trn, any case)."""
+    return any(entry.lower().endswith(".trn") for entry in backup_database_entries(database))
+
+
+def has_backup_paths(database: Optional[str]) -> bool:
+    """Whether a backup --database uses paths or the ** pattern."""
+    return any(
+        sep in entry for entry in backup_database_entries(database) for sep in ("/", "\\", "**")
+    )
+
 
 def native_source_type(source_type: str) -> str:
     """Return the native connection type behind an ADBC type (or the type itself)."""
@@ -275,6 +313,15 @@ class SourceConnectionConfig(BaseModel):
             # No database login: trusted_auth (both types) and user / password (backup_rman) are
             # not used, and FastBCP ignores them rather than refusing them, so they are not
             # rejected here either.
+            # backup_mssql can also take the directory and the files as driver
+            # options (adbc.arpemsbackup.path / .file in --sourceconnectstring),
+            # as the docs do to read the changes of a table.
+            files_in_options = source_type == "backup_mssql" and (
+                backup_driver_option(self.connect_string, "path") is not None
+                and backup_driver_option(self.connect_string, "file") is not None
+            )
+            if files_in_options:
+                return self
             if source_type == "backup_mssql" and not self.server:
                 raise ValueError(
                     "backup_mssql needs 'server': the directory of the backup files "
@@ -528,6 +575,21 @@ class ExportRequest(BaseModel):
                     f"With {source_type}, 'query' is limited to {form} "
                     f"(no WHERE, JOIN or other clause); give 'schema' and 'table' "
                     f"to export the whole table"
+                )
+        # The changes of a table (adbc.arpemsbackup.read_mode, 1.7.3+): read on
+        # one thread, and never with the log applied.
+        read_mode = backup_driver_option(self.source.connect_string, "read_mode")
+        if source_type == "backup_mssql" and read_mode in BACKUP_MSSQL_CHANGE_READ_MODES:
+            if method != "None":
+                raise ValueError(
+                    f"adbc.arpemsbackup.read_mode={read_mode} reads the changes of a "
+                    f"table with the parallel method None only, not {method}"
+                )
+            if backup_driver_option(self.source.connect_string, "restore_log") == "true":
+                raise ValueError(
+                    f"adbc.arpemsbackup.read_mode={read_mode} reads the log backups as "
+                    f"they are: it cannot be combined with adbc.arpemsbackup.restore_log=true "
+                    f"(nor with FASTBCP_APPLY_SOURCEDB_LOGS=true)"
                 )
         return self
 

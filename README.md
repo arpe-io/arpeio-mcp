@@ -224,7 +224,7 @@ Read-only advisory tools were consolidated into one `*_info` tool per product (w
 
 ### FastBCP (3 tools)
 - `fastbcp_info` — Read-only advisory: `action="formats" | "parallelism" | "workflow" | "version"`
-- `fastbcp_preview_export` — Validate parameters and render the command (auto-suggests parallelism when `method` is omitted)
+- `fastbcp_preview_export` — Validate parameters and render the command (auto-suggests parallelism when `method` is omitted). Supports FastBCP up to 1.7.5, SQL Server log backups included: `.trn` files in the `backup_mssql` `database`, and the changes of a table (`adbc.arpemsbackup.read_mode`)
 - `fastbcp_execute_export` — Run the export
 
 ### FastTransfer (3 tools)
