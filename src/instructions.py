@@ -181,13 +181,18 @@ without one every command except `--help` and `--version` exits 13. LakeXpress \
 reads it from `LAKEXPRESS_LICENSE`, `--license` (text), `--license_file` (path), \
 `~/.lakexpress/license.lic`, `%APPDATA%\\LakeXpress\\license.lic` or \
 `./license.lic`. Pass a path with `license_file`, not `license`. The same file \
-licenses the FastBCP bundled in `engine/` (1.6.8 in LakeXpress 0.6.5 to 0.6.9).
+licenses the FastBCP bundled in `engine/` (1.6.8 in LakeXpress 0.6.5 to 0.6.11, \
+1.7.1 from 0.6.12).
 - **Exit codes** (0.6.2+): 40 some tables failed (resume), 41 every table \
 failed, 44 no table matched, 45 no run to resume or publish, 46 publishing \
 failed, 47 export and publishing both had failures, 34 FastBCP older than 1.4.0. \
 From 0.6.8, 43 when the export job of a table cannot be created. Before 0.6.9, \
 a run of more than 100 tables with `n_jobs` above 1 exports every table but \
-reports those beyond 100 as failed and exits 40: upgrade to 0.6.9.
+reports those beyond 100 as failed and exits 40: upgrade to 0.6.9. From 0.6.14, \
+48 when every export succeeded but the CDM metadata (`generate_metadata`) is \
+incomplete (it was 0). 0.6.11 to 0.6.14 fail every `DataDriven` or \
+`Timepartition` export with exit 41 ("The files written for ... are in N \
+folders") although FastBCP wrote the files: use 0.6.15+ for these methods.
 - **ADBC extraction** (0.6.3+) is the default for SQL Server, PostgreSQL and \
 Teradata sources; Oracle uses it only on request. It is set in the credentials \
 file, not on the command line: `"use_adbc": true` or `false` next to `ds_type` \
@@ -197,8 +202,55 @@ use `unbounded_number_type` on `config_create` for `NUMBER` columns without \
 precision: `decimal` (default, `NUMBER(38,18)`, rounded beyond 18 decimal \
 places), `varchar` (every digit kept) or `decimal_strict` (the export fails on a \
 value that does not fit; needs ADBC).
+- **IBM Db2 for LUW and IBM Netezza sources** (0.6.14+): set in the \
+credentials file with `"ds_type": "db2"` or `"netezza"`, `"auth_mode": \
+"classic"`, `server`, `database`, `username`, `password` (`port` 50000 / \
+5480 by default, TLS with `sslmode` and `sslrootcert`). The preview cannot \
+see the source type: call `lakexpress_info` with `action="workflow"` and \
+`source_type` `db2` or `netezza`. LakeXpress reads the catalog through the \
+ADBC driver embedded in its binary, so the licence needs the ADBC driver \
+block (exit 13 without it). Db2 is exported through `adbc_db2` only \
+(`"use_adbc": false` exits 10; FastBCP 1.7.0+, exit 34 with an older one), \
+on one stream unless `fastbcp_table_config` sets a key-based method; Db2 for \
+i and z/OS are not supported. Netezza is exported through `adbc_netezza`, or \
+`nzsql` with `"use_adbc": false`; a large table is split by data slice \
+(`Physical`, one file per slice). LakeXpress has not yet been run against a \
+Netezza server.
+- **Physical method** (0.6.16+): LakeXpress sends `--method Physical` to \
+FastBCP, never `Ctid`, `Rowid` or `Physloc`; FastBCP resolves it to the \
+locator of the source (`Physical (Ctid)` in its log). Up to 0.6.15 it sent \
+the engine-specific name. In `fastbcp_table_config`, set `Physical` from \
+0.6.14 and `Ctid`, `Rowid` or `Physloc` on older versions, which stored \
+the method FastBCP prints (`Physical (Ctid)`), which a re-run of the \
+job passes back and FastBCP refuses. The older names are still accepted \
+(sent as `Physical` from 0.6.16). In 0.6.16 a physical method on a source without a \
+row locator (MySQL, MariaDB, SAP HANA, Teradata, Db2) is replaced by `None` \
+with a warning.
+- **Parallel degree** (0.6.16+): `fastbcp_p` 0 uses every core of the \
+machine and -N the cores divided by N; earlier versions run any value below \
+2 on one stream. The range is -1023 to 1023 (exit 2 on the command line, 10 \
+in a YAML config, outside it). With `n_jobs` above 1, 0 or below can ask \
+for more streams than there are cores.
+- **Compression** (0.6.16+): `Lz4Raw` is the Parquet `LZ4_RAW` codec. `Lz4` \
+is the older, deprecated framing, which DuckDB refuses to read: use \
+`Lz4Raw`, `Zstd` or `Snappy` for MotherDuck and DuckLake.
+- **`log_level` DEBUG** (0.6.16+) also runs FastBCP at Debug level, which \
+prints the queries it sends to the source.
+- **Storage rights** (0.6.11+): after the export of a table LakeXpress lists \
+its folder and deletes the files an earlier export left there, so the \
+storage credentials need the list and delete rights (`s3:ListBucket`, \
+`s3:DeleteObject`; on GCS `Storage Object User`, not `Storage Object \
+Creator`). Without them the table fails ("Could not list the folder", \
+"Could not delete").
+- **Incremental folder layout** (0.6.10+): an incremental table is written \
+to `<sub_path>/<schema>/<table>/<run folder>/` (the run folder was above the \
+schema folder). Files already exported are not moved. A Snowflake \
+`external` `append` table created by 0.6.8 or 0.6.9 cannot take a run of the \
+new layout: reset the watermark of the table and run the sync again.
+- **MotherDuck partition folders** (0.6.16): before it, a view or table over \
+a `DataDriven` or `Timepartition` export failed with "No files found".
 - **Oracle source, large tables**: a table above `large_table_threshold` is \
-split with `Rowid`, which needs `SELECT_CATALOG_ROLE` on the source user: \
+split with `Rowid` (sent as `Physical` from 0.6.16), which needs `SELECT_CATALOG_ROLE` on the source user: \
 FastBCP reads the extents of the table from `DBA_EXTENTS`, `DBA_SEGMENTS` and \
 `DBA_OBJECTS` to build the `ROWID` ranges (`SELECT` on these three views is \
 enough). Without it the table fails with "The user must have \
@@ -212,7 +264,8 @@ its large tables after the upgrade: grant the role or set `None::1` first.
 - **Large incremental tables** (0.6.9+): a table above \
 `large_table_threshold` set with `incremental_table` is split between the \
 `fastbcp_p` threads like a full export (`Ctid` on PostgreSQL, `Physloc` on \
-SQL Server, `Rowid` on Oracle), for the baseline and for the increments. Up \
+SQL Server, `Rowid` on Oracle, `Physical` from 0.6.16), for the baseline and \
+for the increments. Up \
 to 0.6.8 it is read by a single thread unless a key-based method is set. A \
 run of such a table holds one file per thread, and some can be empty. Set \
 `fastbcp_table_config` to `SCHEMA.TABLE:None::1` to keep a single thread for \
@@ -369,7 +422,11 @@ LakeXpress does NOT accept `--parallelmethod`, `--parallelkey`, or \
 - `--fastbcp_p <degree>` — global parallel degree for all tables.
 - `--fastbcp_table_config 'schema.table:method:key:degree;...'` — per-table \
 parallelism override. Example: \
-`'dbo.orders:Timepartition:o_orderdate:16;dbo.lineitem:Ntile:l_orderkey:8'`.
+`'dbo.orders:Timepartition:o_orderdate:16;dbo.lineitem:Ntile:l_orderkey:8'`. \
+Methods: `None`, `Physical` (0.6.14+; PostgreSQL, SQL Server, Oracle, Netezza), \
+`Ntile`, `RangeId`, `Random`, `DataDriven`, `Timepartition`, `DBPartition`. \
+`Ctid`, `Rowid` and `Physloc` are still accepted (sent as `Physical` from \
+0.6.16); `SCHEMA.TABLE:None::1` keeps a table on one stream.
 
 Do NOT invent LakeXpress CLI flags. Always use `lakexpress_preview_command` \
 to build the correct command.

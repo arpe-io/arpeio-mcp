@@ -73,9 +73,11 @@ class TestCommandType:
 class TestSourceDatabaseType:
     """Tests for SourceDatabaseType enum."""
 
-    def test_all_7_source_types(self):
-        """0.4.0+ supports 7 source database types (added Teradata)."""
-        assert len(SourceDatabaseType) == 7
+    def test_all_9_source_types(self):
+        """0.4.0 added Teradata, 0.6.14 Db2 for LUW and Netezza."""
+        assert len(SourceDatabaseType) == 9
+        assert SourceDatabaseType("db2") == SourceDatabaseType.DB2
+        assert SourceDatabaseType("netezza") == SourceDatabaseType.NETEZZA
 
     def test_source_types_exist(self):
         """Test all source database types exist."""
@@ -136,9 +138,10 @@ class TestOtherEnums:
         assert PublishMethod("external") == PublishMethod.EXTERNAL
         assert PublishMethod("internal") == PublishMethod.INTERNAL
 
-    def test_all_5_compression_types(self):
-        """Test all 5 compression type values exist."""
-        assert len(CompressionType) == 5
+    def test_all_6_compression_types(self):
+        """Test all 6 compression type values exist (Lz4Raw from 0.6.16)."""
+        assert len(CompressionType) == 6
+        assert CompressionType("Lz4Raw") == CompressionType.LZ4RAW
         assert CompressionType("Zstd") == CompressionType.ZSTD
         assert CompressionType("Snappy") == CompressionType.SNAPPY
         assert CompressionType("Gzip") == CompressionType.GZIP

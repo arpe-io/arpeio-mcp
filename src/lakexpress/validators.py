@@ -45,6 +45,8 @@ class SourceDatabaseType(str, Enum):
     MARIADB = "mariadb"
     SAPHANA = "saphana"
     TERADATA = "teradata"
+    DB2 = "db2"  # IBM Db2 for LUW, 0.6.14+
+    NETEZZA = "netezza"  # IBM Netezza, 0.6.14+
 
 
 class LogDatabaseType(str, Enum):
@@ -96,6 +98,7 @@ class CompressionType(str, Enum):
     SNAPPY = "Snappy"
     GZIP = "Gzip"
     LZ4 = "Lz4"
+    LZ4RAW = "Lz4Raw"  # Parquet LZ4_RAW codec, 0.6.16+
     NONE = "None"
 
 
@@ -242,7 +245,18 @@ class ConfigCreateParams(GlobalOptions):
     fastbcp_dir_path: Optional[str] = Field(
         None, description="Path to FastBCP binary directory"
     )
-    fastbcp_p: Optional[int] = Field(None, description="FastBCP parallel degree")
+    fastbcp_p: Optional[int] = Field(
+        None,
+        ge=-1023,
+        le=1023,
+        description=(
+            "FastBCP parallel degree of the tables above large_table_threshold: "
+            "1 for one stream (default), 2 to 1023 for a fixed number of "
+            "streams; 0 for every core of the machine and -N for the cores "
+            "divided by N need LakeXpress 0.6.16+ (earlier versions run any "
+            "value below 2 on one stream)"
+        ),
+    )
     n_jobs: Optional[int] = Field(
         None, description="Number of concurrent table exports"
     )
@@ -256,7 +270,10 @@ class ConfigCreateParams(GlobalOptions):
         None,
         description=(
             "Per-table parallelism override — this is how you set parallelism methods "
-            "(Ntile, DataDriven, PhysLoc, Ctid, Rowid, RangeId, Random, Timepartition) in LakeXpress. "
+            "(None, Physical, Ntile, RangeId, Random, DataDriven, Timepartition, DBPartition) in LakeXpress. "
+            "Physical (LakeXpress 0.6.14+) splits by physical row location (PostgreSQL, SQL Server, Oracle, Netezza); "
+            "before 0.6.14 use the older names Ctid, Rowid and Physloc, which are still accepted, and LakeXpress 0.6.16+ "
+            "sends them as Physical. "
             "Format: 'schema.table:method:key:degree[;...]'. "
             "Example: 'dbo.orders:Timepartition:o_orderdate:16;dbo.lineitem:Ntile:l_orderkey:8'. "
             "LakeXpress does NOT have --parallelmethod or --parallelkey flags."

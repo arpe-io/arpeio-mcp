@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from pydantic import ValidationError
 
 from src.lakexpress.command_builder import (
     CommandBuilder,
@@ -745,11 +746,139 @@ class TestLakeXpress065:
         assert "one file per thread" in note
         assert "'SCHEMA.TABLE:None::1'" in note
 
-    @pytest.mark.parametrize("source", ["mysql", "mariadb", "saphana", "teradata"])
+    @pytest.mark.parametrize(
+        "source", ["mysql", "mariadb", "saphana", "teradata", "db2", "netezza"]
+    )
     def test_workflow_notes_no_incremental_split_without_row_locator(self, source):
-        """These sources have no physical split method: nothing changes in 0.6.9."""
+        """No row locator (Netezza splits by data slice): nothing changes in 0.6.9."""
         notes = " ".join(suggest_workflow(source, "s3")["notes"])
         assert "--incremental_table between" not in notes
+        assert "sends --method Physical" not in notes
+
+
+class TestLakeXpress0610To0616:
+    """Workflow notes and capabilities for LakeXpress 0.6.10 - 0.6.16."""
+
+    @pytest.mark.parametrize(
+        "source,locator",
+        [("postgresql", "Ctid"), ("sqlserver", "Physloc"), ("oracle", "Rowid")],
+    )
+    def test_physical_method_from_0616(self, source, locator):
+        notes = suggest_workflow(source, "s3")["notes"]
+        note = next(n for n in notes if "sends --method Physical" in n)
+        assert note.startswith("LakeXpress 0.6.16+")
+        assert f"resolves it to {locator}" in note
+        assert f"up to 0.6.15 it sent {locator} by name" in note
+        assert f"{locator} is still accepted and sent as Physical" in note
+        assert "set Physical from 0.6.14" in note
+        assert "every 0.6 version" not in note
+
+    def test_oracle_rowid_note_mentions_physical(self):
+        notes = " ".join(suggest_workflow("oracle", "s3")["notes"])
+        assert "sent as Physical from LakeXpress 0.6.16" in notes
+        assert "SELECT_CATALOG_ROLE" in notes
+
+    @pytest.mark.parametrize("source", ["db2", "netezza"])
+    def test_new_sources_notes(self, source):
+        notes = " ".join(suggest_workflow(source, "local")["notes"])
+        assert "0.6.14+" in notes
+        assert f'"ds_type": "{source}"' in notes
+        assert "exits 13" in notes
+        # no ADBC default note meant for SQL Server / PostgreSQL / Teradata
+        assert "LakeXpress 0.6.3+ extracts this source" not in notes
+
+    def test_db2_notes(self):
+        notes = " ".join(suggest_workflow("db2", "local")["notes"])
+        assert "adbc_db2" in notes
+        assert "refused (exit 10)" in notes
+        assert "older than 1.7.0" in notes and "exit 34" in notes
+        assert "one stream" in notes
+        assert "SELECT_CATALOG_ROLE" not in notes
+
+    def test_netezza_notes(self):
+        notes = " ".join(suggest_workflow("netezza", "local")["notes"])
+        assert "not yet run by LakeXpress against a Netezza server" in notes
+        assert "adbc_netezza" in notes and "nzsql" in notes
+        assert "data slice" in notes
+
+    def test_storage_rights_note_for_cloud_only(self):
+        notes = " ".join(suggest_workflow("postgresql", "s3")["notes"])
+        assert "s3:DeleteObject" in notes
+        assert "0.6.11" in notes
+        notes = " ".join(suggest_workflow("postgresql", "local")["notes"])
+        assert "s3:DeleteObject" not in notes
+
+    def test_partitioned_methods_note(self):
+        notes = " ".join(suggest_workflow("postgresql", "local")["notes"])
+        assert "0.6.11 to 0.6.14 fail every DataDriven or Timepartition" in notes
+        assert "0.6.15+" in notes
+
+    def test_incremental_layout_note(self):
+        notes = " ".join(suggest_workflow("oracle", "local")["notes"])
+        assert "<sub_path>/<schema>/<table>/<run folder>/" in notes
+
+    @pytest.mark.parametrize("target", ["motherduck", "ducklake"])
+    def test_lz4raw_note_for_duckdb_targets(self, target):
+        notes = " ".join(suggest_workflow("postgresql", "s3", target)["notes"])
+        assert "Lz4Raw" in notes
+
+    def test_no_lz4raw_note_for_snowflake(self):
+        notes = " ".join(suggest_workflow("postgresql", "s3", "snowflake")["notes"])
+        assert "Lz4Raw" not in notes
+
+    def test_motherduck_partition_folders_note(self):
+        notes = " ".join(suggest_workflow("postgresql", "s3", "motherduck")["notes"])
+        assert "No files found" in notes
+        assert "0.6.16" in notes
+        notes = " ".join(suggest_workflow("postgresql", "s3", "ducklake")["notes"])
+        assert "No files found" not in notes
+
+    def test_parallelism_note_methods(self):
+        note = suggest_workflow("postgresql", "local")["parallelism_note"]
+        assert "Physical" in note
+        assert "DBPartition" in note
+        assert "PhysLoc" not in note
+        assert "sent as Physical from LakeXpress 0.6.16" in note
+        assert "-N" in note
+
+    def test_capabilities_list_new_sources_and_lz4raw(self):
+        caps = get_supported_capabilities()
+        sources = " ".join(caps["Source Databases"])
+        assert "(db2, 0.6.14+" in sources
+        assert "(netezza, 0.6.14+" in sources
+        assert any(c.startswith("Lz4Raw (0.6.16+") for c in caps["Compression Types"])
+
+
+class TestPreview0616:
+    """Command building for the 0.6.16 options."""
+
+    def _config_create(self, **kwargs):
+        params = {
+            "auth_file": "auth.json",
+            "log_db_auth_id": "lxdb",
+            "source_db_auth_id": "src",
+            "output_dir": "/data/out",
+        }
+        params.update(kwargs)
+        return LakeXpressRequest(command="config_create", config_create=params)
+
+    def test_lz4raw_passed(self):
+        builder = CommandBuilder("/nonexistent/LakeXpress")
+        cmd = builder.build_command(self._config_create(compression_type="Lz4Raw"))
+        i = cmd.index("--compression_type")
+        assert cmd[i + 1] == "Lz4Raw"
+
+    @pytest.mark.parametrize("degree", [0, -2, -1023, 1023])
+    def test_core_relative_degree_passed(self, degree):
+        builder = CommandBuilder("/nonexistent/LakeXpress")
+        cmd = builder.build_command(self._config_create(fastbcp_p=degree))
+        i = cmd.index("-p")
+        assert cmd[i + 1] == str(degree)
+
+    @pytest.mark.parametrize("degree", [-1024, 1024])
+    def test_degree_out_of_range_refused(self, degree):
+        with pytest.raises(ValidationError):
+            self._config_create(fastbcp_p=degree)
 
 
 class TestHelperFunctions:
@@ -767,11 +896,11 @@ class TestHelperFunctions:
         assert "Compression Types" in caps
         assert "Commands" in caps
 
-        assert len(caps["Source Databases"]) == 7  # 0.4.0 adds Teradata
+        assert len(caps["Source Databases"]) == 9  # 0.4.0 Teradata, 0.6.14 Db2 and Netezza
         assert len(caps["Log Databases"]) == 6
         assert len(caps["Storage Backends"]) == 6
         assert len(caps["Publishing Targets"]) == 8  # 0.4.0 adds Redshift
-        assert len(caps["Compression Types"]) == 5
+        assert len(caps["Compression Types"]) == 6  # Lz4Raw from 0.6.16
         assert any("teradata" in db.lower() for db in caps["Source Databases"])
         assert any("redshift" in pt.lower() for pt in caps["Publishing Targets"])
 

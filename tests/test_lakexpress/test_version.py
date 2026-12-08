@@ -226,7 +226,7 @@ class TestVersionDetector:
         caps = detector.capabilities
 
         # Should get the latest known capabilities
-        assert caps == VERSION_REGISTRY["0.6.5"]
+        assert caps == VERSION_REGISTRY["0.6.16"]
 
     @patch("src.base.version_detector.subprocess.run")
     def test_capabilities_undetected_version(self, mock_run):
@@ -243,7 +243,7 @@ class TestVersionDetector:
         caps = detector.capabilities
 
         # Should fall back to latest known
-        assert caps == VERSION_REGISTRY["0.6.5"]
+        assert caps == VERSION_REGISTRY["0.6.16"]
 
     def test_registry_028_source_completeness(self):
         """Test that 0.2.8 registry has all expected source databases."""
@@ -608,10 +608,10 @@ class TestRegistry050To065:
         assert warnings == []
 
 
-class TestRegistry066To069:
-    """Registry entries for LakeXpress 0.6.6 - 0.6.9 (no CLI surface change)."""
+class TestRegistry066To0610:
+    """Registry entries for LakeXpress 0.6.6 - 0.6.10 (no CLI surface change)."""
 
-    RELEASED = ["0.6.6", "0.6.7", "0.6.8", "0.6.9"]
+    RELEASED = ["0.6.6", "0.6.7", "0.6.8", "0.6.9", "0.6.10"]
 
     @pytest.mark.parametrize("version", RELEASED)
     def test_same_capabilities_as_065(self, version):
@@ -619,10 +619,55 @@ class TestRegistry066To069:
         assert VERSION_REGISTRY[version].requires_license is True
         assert VERSION_REGISTRY[version].supports_unbounded_number_type is True
 
+
+class TestRegistry0611To0616:
+    """Registry entries for LakeXpress 0.6.11 - 0.6.16 (there is no 0.6.13)."""
+
+    def test_no_0613(self):
+        assert "0.6.13" not in VERSION_REGISTRY
+
+    @pytest.mark.parametrize("version", ["0.6.11", "0.6.12", "0.6.14"])
+    def test_partitioned_exports_broken_0611_to_0614(self, version):
+        assert VERSION_REGISTRY[version].partitioned_export_broken is True
+
+    @pytest.mark.parametrize("version", ["0.6.10", "0.6.15", "0.6.16"])
+    def test_partitioned_exports_work(self, version):
+        assert VERSION_REGISTRY[version].partitioned_export_broken is False
+
+    @pytest.mark.parametrize("version", ["0.6.11", "0.6.12"])
+    def test_0611_0612_same_surface_as_0610(self, version):
+        caps = VERSION_REGISTRY[version]
+        assert caps.source_databases == VERSION_REGISTRY["0.6.10"].source_databases
+        assert caps.compression_types == VERSION_REGISTRY["0.6.10"].compression_types
+
+    @pytest.mark.parametrize("version", ["0.6.14", "0.6.15", "0.6.16"])
+    def test_db2_and_netezza_from_0614(self, version):
+        assert {"db2", "netezza"} <= VERSION_REGISTRY[version].source_databases
+        assert "teradata" in VERSION_REGISTRY[version].source_databases
+
+    def test_no_db2_netezza_before_0614(self):
+        assert "db2" not in VERSION_REGISTRY["0.6.12"].source_databases
+        assert "netezza" not in VERSION_REGISTRY["0.6.12"].source_databases
+
+    def test_lz4raw_from_0616(self):
+        assert "Lz4Raw" in VERSION_REGISTRY["0.6.16"].compression_types
+        assert "Lz4" in VERSION_REGISTRY["0.6.16"].compression_types
+        assert "Lz4Raw" not in VERSION_REGISTRY["0.6.15"].compression_types
+
+    def test_0616_flags(self):
+        caps = VERSION_REGISTRY["0.6.16"]
+        assert caps.supports_auto_parallel_degree is True
+        assert caps.sends_physical_method is True
+        assert caps.supports_fastbcp_debug_log is True
+        old = VERSION_REGISTRY["0.6.15"]
+        assert old.supports_auto_parallel_degree is False
+        assert old.sends_physical_method is False
+        assert old.supports_fastbcp_debug_log is False
+
     @patch("src.base.version_detector.subprocess.run")
-    def test_069_is_latest_known(self, mock_run):
+    def test_0616_is_latest_known(self, mock_run):
         mock_result = Mock()
-        mock_result.stdout = "LakeXpress 0.6.9 (build 2026-11-19T12:00:00Z)\n"
+        mock_result.stdout = "LakeXpress 0.6.16 (build 2026-12-08T12:00:00Z)\n"
         mock_result.stderr = ""
         mock_run.return_value = mock_result
 
@@ -632,9 +677,123 @@ class TestRegistry066To069:
             r"LakeXpress\s+(\d+\.\d+\.\d+)",
             "LakeXpress",
         )
-        assert detector.detect() == ToolVersion(parts=(0, 6, 9))
-        assert detector._sorted_versions[-1][0] == ToolVersion(parts=(0, 6, 9))
-        assert detector.capabilities is VERSION_REGISTRY["0.6.9"]
+        assert detector.detect() == ToolVersion(parts=(0, 6, 16))
+        assert detector._sorted_versions[-1][0] == ToolVersion(parts=(0, 6, 16))
+        assert detector.capabilities is VERSION_REGISTRY["0.6.16"]
+
+    @patch("src.base.version_detector.subprocess.run")
+    def test_0613_resolves_to_0612(self, mock_run):
+        """A 0.6.13 never shipped; a binary reporting it gets 0.6.12's capabilities."""
+        mock_result = Mock()
+        mock_result.stdout = "LakeXpress 0.6.13\n"
+        mock_result.stderr = ""
+        mock_run.return_value = mock_result
+
+        detector = VersionDetector(
+            "/fake/binary",
+            VERSION_REGISTRY,
+            r"LakeXpress\s+(\d+\.\d+\.\d+)",
+            "LakeXpress",
+        )
+        detector.detect()
+        assert detector.capabilities is VERSION_REGISTRY["0.6.12"]
+
+
+class TestVersionWarnings0611To0616:
+    """Version-compatibility warnings for the features of 0.6.14 - 0.6.16."""
+
+    def _warn(self, command, params, version):
+        parts = tuple(int(x) for x in version.split("."))
+        return check_version_compatibility(
+            command, params, VERSION_REGISTRY[version], ToolVersion(parts=parts)
+        )
+
+    def test_lz4raw_warns_before_0616(self):
+        warnings = self._warn("config_create", {"compression_type": "Lz4Raw"}, "0.6.15")
+        assert len(warnings) == 1
+        assert "Lz4Raw requires LakeXpress 0.6.16+" in warnings[0]
+        assert "0.6.15" in warnings[0]
+
+    def test_lz4raw_no_warning_on_0616(self):
+        assert self._warn("config_create", {"compression_type": "Lz4Raw"}, "0.6.16") == []
+
+    def test_lz4_no_warning(self):
+        assert self._warn("config_create", {"compression_type": "Lz4"}, "0.6.9") == []
+
+    @pytest.mark.parametrize("degree", [0, -1, -2, -1023])
+    def test_core_relative_degree_warns_before_0616(self, degree):
+        warnings = self._warn("config_create", {"fastbcp_p": degree}, "0.6.15")
+        assert len(warnings) == 1
+        assert f"--fastbcp_p {degree}" in warnings[0]
+        assert "0.6.16+" in warnings[0]
+        assert "one stream" in warnings[0]
+
+    @pytest.mark.parametrize("degree", [0, -2])
+    def test_core_relative_degree_no_warning_on_0616(self, degree):
+        assert self._warn("config_create", {"fastbcp_p": degree}, "0.6.16") == []
+
+    @pytest.mark.parametrize("degree", [1, 2, 16, 1023])
+    def test_positive_degree_no_warning(self, degree):
+        assert self._warn("config_create", {"fastbcp_p": degree}, "0.6.9") == []
+
+    @pytest.mark.parametrize("version", ["0.6.11", "0.6.12", "0.6.14"])
+    @pytest.mark.parametrize(
+        "config,names",
+        [
+            ("dbo.orders:Timepartition:o_orderdate:16", "Timepartition"),
+            ("sales.orders:datadriven:region:4", "DataDriven"),
+            (
+                "a.t1:DataDriven:k:4;a.t2:Ntile:id:8;a.t3:TimePartition:d:2",
+                "DataDriven and Timepartition",
+            ),
+        ],
+    )
+    def test_partitioned_methods_warn_0611_to_0614(self, version, config, names):
+        warnings = self._warn(
+            "config_create", {"fastbcp_table_config": config}, version
+        )
+        assert len(warnings) == 1
+        assert f"fails the {names} exports" in warnings[0]
+        assert "exit code 41" in warnings[0]
+        assert "fixed in 0.6.15" in warnings[0]
+
+    @pytest.mark.parametrize("version", ["0.6.10", "0.6.15", "0.6.16"])
+    def test_partitioned_methods_no_warning_outside_range(self, version):
+        params = {"fastbcp_table_config": "dbo.orders:Timepartition:o_orderdate:16"}
+        assert self._warn("config_create", params, version) == []
+
+    def test_other_methods_no_warning_on_0614(self):
+        params = {"fastbcp_table_config": "dbo.orders:Ntile:o_orderkey:8;dbo.x:None::1"}
+        assert self._warn("config_create", params, "0.6.14") == []
+
+    @pytest.mark.parametrize("version", ["0.6.9", "0.6.12"])
+    def test_physical_in_table_config_warns_before_0614(self, version):
+        params = {"fastbcp_table_config": "public.orders:Physical::8"}
+        warnings = self._warn("config_create", params, version)
+        assert len(warnings) == 1
+        assert "Physical in --fastbcp_table_config needs LakeXpress 0.6.14+" in warnings[0]
+        assert "Physical (Ctid)" in warnings[0]
+
+    @pytest.mark.parametrize("version", ["0.6.14", "0.6.16"])
+    def test_physical_in_table_config_no_warning_from_0614(self, version):
+        params = {"fastbcp_table_config": "public.orders:physical::8"}
+        assert self._warn("config_create", params, version) == []
+        assert VERSION_REGISTRY[version].supports_physical_in_table_config is True
+
+    def test_engine_specific_names_no_warning_before_0614(self):
+        params = {"fastbcp_table_config": "public.orders:Ctid::8;dbo.t:Physloc::4"}
+        assert self._warn("config_create", params, "0.6.12") == []
+
+    @pytest.mark.parametrize("source,label", [("db2", "Db2"), ("netezza", "Netezza")])
+    def test_new_sources_warn_before_0614(self, source, label):
+        warnings = self._warn("workflow", {"source_db_type": source}, "0.6.12")
+        assert len(warnings) == 1
+        assert label in warnings[0]
+        assert "0.6.14+" in warnings[0]
+
+    @pytest.mark.parametrize("source", ["db2", "netezza"])
+    def test_new_sources_no_warning_from_0614(self, source):
+        assert self._warn("workflow", {"source_db_type": source}, "0.6.14") == []
 
 
 class TestLakeXpressDocVersions:
@@ -642,7 +801,7 @@ class TestLakeXpressDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("0.6.9", "0.6"), ("0.6.8", "0.6"), ("0.6.5", "0.6"), ("0.3.5", "0.3"), ("0.4.10", "0.6"), (None, "0.6")],
+        [("0.6.16", "0.6"), ("0.6.9", "0.6"), ("0.6.8", "0.6"), ("0.6.5", "0.6"), ("0.3.5", "0.3"), ("0.4.10", "0.6"), (None, "0.6")],
     )
     def test_best_doc_version(self, detected, expected):
         from src.doc_search.cache import best_version_for
