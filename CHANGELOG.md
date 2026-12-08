@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.17] - 2026-12-08
+
+### Added
+
+- **LakeXpress 0.6.10 to 0.6.16 support**: new registry entries `0.6.10`, `0.6.11`, `0.6.12`, `0.6.14`, `0.6.15` and `0.6.16` (there is no 0.6.13), `0.6.16` now the latest known version. The README says "up to 0.6.16".
+  - **IBM Db2 for LUW and IBM Netezza sources** (0.6.14): `db2` and `netezza` in the source list of the registry, of `lakexpress_info` (`action="capabilities"`, and `source_type` of `action="workflow"`) and of the server instructions. They are set in the credentials file (`"ds_type": "db2"` / `"netezza"`), so the preview cannot see them: `action="workflow"` gives their notes (ADBC driver block of the licence, exit 13 without it; Db2 through `adbc_db2` only, FastBCP 1.7.0+, one stream unless a key-based method is set; Netezza through `adbc_netezza` or `nzsql`, split by data slice, not yet run by LakeXpress against a server), and warns when the detected binary is older than 0.6.14.
+  - **`Lz4Raw` compression** (0.6.16): new `compression_type` value, the Parquet `LZ4_RAW` codec. The description, the capabilities and the preview explanation say that `Lz4` is the deprecated framing, which DuckDB (MotherDuck, DuckLake) refuses to read; the workflow notes for these two targets recommend `Lz4Raw`.
+  - **`fastbcp_p` 0 and negative degrees** (0.6.16): 0 uses every core of the machine, -N the cores divided by N. `fastbcp_p` is now bounded to -1023..1023 in the model and in the tool schema (`minimum` / `maximum`), the range FastBCP accepts. The preview explanation says what the degree means, and warns that with `n_jobs` above 1 a degree of 0 or below can ask for more streams than there are cores.
+  - **`Physical` method** (0.6.16): LakeXpress sends `--method Physical`, never `Ctid`, `Rowid` or `Physloc`. The `fastbcp_table_config` descriptions, the parallelism note and the server instructions list `None`, `Physical`, `Ntile`, `RangeId`, `Random`, `DataDriven`, `Timepartition` and `DBPartition`, and say to set `Physical` from 0.6.14 and `Ctid`, `Rowid` or `Physloc` before (before 0.6.14 LakeXpress stored the method FastBCP prints, `Physical (Ctid)`, which a re-run of the job passes back and FastBCP refuses); the older names are still accepted and sent as `Physical` from 0.6.16 (`PhysLoc` is no longer listed). The workflow notes for PostgreSQL, SQL Server and Oracle say which locator `Physical` resolves to and that up to 0.6.15 the engine-specific name was sent.
+  - **`log_level` DEBUG** (0.6.16): the `log_level` descriptions of every command, and the preview explanation of `sync`, `sync[export]` and `run`, say that FastBCP then logs at Debug level too.
+  - Version-compatibility warnings: `Lz4Raw` against a binary older than 0.6.16; `fastbcp_p` 0 or below against a binary older than 0.6.16, which runs it on one stream; a `DataDriven` or `Timepartition` method in `fastbcp_table_config` against 0.6.11 to 0.6.14, which fail these exports with exit 41 (fixed in 0.6.15); `Physical` in `fastbcp_table_config` against a binary older than 0.6.14; a `db2` or `netezza` source (in `action="workflow"`) against a binary older than 0.6.14. `action="version"` capabilities gain `supports_auto_parallel_degree`, `sends_physical_method`, `supports_fastbcp_debug_log`, `partitioned_export_broken` and `supports_physical_in_table_config`.
+  - Workflow notes and the "LakeXpress 0.6 notes" of the server instructions: the bundled FastBCP (1.6.8 up to 0.6.11, 1.7.1 from 0.6.12), exit code 48 (0.6.14, incomplete CDM metadata), the list and delete rights the storage credentials need from 0.6.11, the incremental folder layout of 0.6.10, and the MotherDuck fix of 0.6.16 for `DataDriven` and `Timepartition` exports.
+
 ## [0.3.16] - 2026-12-03
 
 ### Added

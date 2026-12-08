@@ -42,6 +42,21 @@ class VersionCapabilities:
     # 0.6.5+: config create --unbounded_number_type {decimal,varchar,decimal_strict}
     # (Oracle NUMBER without precision, published to Snowflake).
     supports_unbounded_number_type: bool = False
+    # 0.6.16+: -p / fastbcp_p 0 (every core) and -N (cores divided by N) are
+    # passed to FastBCP; earlier versions ran every value below 2 on one stream.
+    supports_auto_parallel_degree: bool = False
+    # 0.6.16+: LakeXpress sends --method Physical to FastBCP, never Ctid, Rowid
+    # or Physloc (still accepted in --fastbcp_table_config and sent as Physical).
+    sends_physical_method: bool = False
+    # 0.6.16+: --log_level DEBUG also runs FastBCP with --loglevel Debug.
+    supports_fastbcp_debug_log: bool = False
+    # 0.6.11 to 0.6.14: a DataDriven or Timepartition export fails (exit 41)
+    # after FastBCP wrote its files in partition folders; fixed in 0.6.15.
+    partitioned_export_broken: bool = False
+    # 0.6.14+: the method stored on a job is the name --method accepts; before,
+    # LakeXpress stored what FastBCP prints ("Physical (Ctid)"), so a job set
+    # to Physical in --fastbcp_table_config could fail when run again.
+    supports_physical_in_table_config: bool = False
 
 
 # Static version registry: version string -> capabilities
@@ -1134,8 +1149,61 @@ VERSION_REGISTRY["0.6.5"] = replace(
 #        Oracle it now needs SELECT_CATALOG_ROLE; a run of more than 100
 #        tables with --n_jobs > 1 no longer reports exported tables as failed.
 # No CLI surface change in any of them; FastBCP 1.6.8 still bundled.
-for _version in ("0.6.6", "0.6.7", "0.6.8", "0.6.9"):
+# 0.6.10: incremental run folders moved inside the table folder
+#         (<sub_path>/<schema>/<table>/<run folder>/); a table whose watermark
+#         cannot be locked is a failed table.
+for _version in ("0.6.6", "0.6.7", "0.6.8", "0.6.9", "0.6.10"):
     VERSION_REGISTRY[_version] = replace(VERSION_REGISTRY["0.6.5"])
+
+# 0.6.11: the files an earlier export left in the folder of a table are
+#         deleted, so the storage credentials need the list and delete rights;
+#         this step refused the partition folders of DataDriven and
+#         Timepartition exports (exit 41) until 0.6.15.
+# 0.6.12: FastBCP 1.7.1 bundled (was 1.6.8); no CLI surface change.
+for _version in ("0.6.11", "0.6.12"):
+    VERSION_REGISTRY[_version] = replace(
+        VERSION_REGISTRY["0.6.10"], partitioned_export_broken=True
+    )
+
+# 0.6.14 (there is no 0.6.13): IBM Db2 for LUW ("ds_type": "db2", ADBC only,
+# FastBCP 1.7.0+) and IBM Netezza ("ds_type": "netezza") sources, set in the
+# credentials file; exit code 48 when the CDM metadata is incomplete.
+VERSION_REGISTRY["0.6.14"] = replace(
+    VERSION_REGISTRY["0.6.12"],
+    source_databases=VERSION_REGISTRY["0.6.12"].source_databases
+    | frozenset(["db2", "netezza"]),
+    supports_physical_in_table_config=True,
+)
+
+# 0.6.15: DataDriven and Timepartition exports work again.
+VERSION_REGISTRY["0.6.15"] = replace(
+    VERSION_REGISTRY["0.6.14"], partitioned_export_broken=False
+)
+
+# 0.6.16: --compression_type Lz4Raw; -p 0 and negative degrees (-1023..1023);
+# --log_level DEBUG makes FastBCP log at Debug; --method Physical sent instead
+# of Ctid, Rowid and Physloc; MotherDuck reads the partition folders.
+VERSION_REGISTRY["0.6.16"] = replace(
+    VERSION_REGISTRY["0.6.15"],
+    compression_types=VERSION_REGISTRY["0.6.15"].compression_types
+    | frozenset(["Lz4Raw"]),
+    supports_auto_parallel_degree=True,
+    sends_physical_method=True,
+    supports_fastbcp_debug_log=True,
+)
+
+# Methods of --fastbcp_table_config that write one folder per partition
+_PARTITIONED_METHODS = ("datadriven", "timepartition")
+
+
+def _table_config_methods(table_config: str) -> list[str]:
+    """Methods named in a 'schema.table:method:key:degree;...' string, lower case."""
+    methods = []
+    for entry in (table_config or "").split(";"):
+        parts = entry.strip().split(":")
+        if len(parts) >= 2 and parts[1].strip():
+            methods.append(parts[1].strip().lower())
+    return methods
 
 
 def check_version_compatibility(
@@ -1210,6 +1278,79 @@ def check_version_compatibility(
             warnings.append(
                 f"--unbounded_number_type requires LakeXpress 0.6.5+, "
                 f"but detected version is {ver_str}"
+            )
+
+    # Lz4Raw compression requires LakeXpress 0.6.16+
+    if (
+        params.get("compression_type") == "Lz4Raw"
+        and "Lz4Raw" not in capabilities.compression_types
+    ):
+        ver_str = str(detected_version) if detected_version else "unknown"
+        warnings.append(
+            f"--compression_type Lz4Raw requires LakeXpress 0.6.16+, "
+            f"but detected version is {ver_str}: use Zstd or Snappy, or "
+            f"upgrade"
+        )
+
+    # -p 0 and negative degrees are sized from the cores in 0.6.16+ only
+    fastbcp_p = params.get("fastbcp_p")
+    if (
+        command == "config_create"
+        and isinstance(fastbcp_p, int)
+        and fastbcp_p < 1
+        and not capabilities.supports_auto_parallel_degree
+    ):
+        ver_str = str(detected_version) if detected_version else "unknown"
+        warnings.append(
+            f"--fastbcp_p {fastbcp_p} asks FastBCP to size the export from the "
+            f"cores of the machine, which requires LakeXpress 0.6.16+; "
+            f"detected version is {ver_str}, which exports every table on one "
+            f"stream for any value below 2: give a fixed degree (2 or more) or "
+            f"upgrade"
+        )
+
+    # DataDriven / Timepartition exports fail in 0.6.11 to 0.6.14
+    if command == "config_create" and capabilities.partitioned_export_broken:
+        methods = _table_config_methods(str(params.get("fastbcp_table_config") or ""))
+        used = sorted({m for m in methods if m in _PARTITIONED_METHODS})
+        if used:
+            ver_str = str(detected_version) if detected_version else "unknown"
+            names = " and ".join(
+                {"datadriven": "DataDriven", "timepartition": "Timepartition"}[m]
+                for m in used
+            )
+            warnings.append(
+                f"LakeXpress {ver_str} fails the {names} exports of "
+                f"--fastbcp_table_config after FastBCP wrote their files ('The "
+                f"files written for ... are in N folders', exit code 41): this "
+                f"affects 0.6.11 to 0.6.14 and is fixed in 0.6.15. Upgrade, or "
+                f"use another method for these tables"
+            )
+
+    # Physical in --fastbcp_table_config: stored as FastBCP prints it before 0.6.14
+    if (
+        command == "config_create"
+        and not capabilities.supports_physical_in_table_config
+        and "physical"
+        in _table_config_methods(str(params.get("fastbcp_table_config") or ""))
+    ):
+        ver_str = str(detected_version) if detected_version else "unknown"
+        warnings.append(
+            f"Physical in --fastbcp_table_config needs LakeXpress 0.6.14+; "
+            f"detected version is {ver_str}, which stores the method FastBCP "
+            f"prints ('Physical (Ctid)') on the job, and a re-run of the job "
+            f"(resume) passes it back, which FastBCP refuses. Use Ctid "
+            f"(PostgreSQL), Physloc (SQL Server) or Rowid (Oracle) instead"
+        )
+
+    # db2 and netezza sources require LakeXpress 0.6.14+
+    source_db_type = str(params.get("source_db_type", "")).lower()
+    for source_id, label in (("db2", "IBM Db2 for LUW"), ("netezza", "IBM Netezza")):
+        if source_id in source_db_type and source_id not in capabilities.source_databases:
+            ver_str = str(detected_version) if detected_version else "unknown"
+            warnings.append(
+                f"{label} source (\"ds_type\": \"{source_id}\") requires "
+                f"LakeXpress 0.6.14+, but detected version is {ver_str}"
             )
 
     # teradata source requires LakeXpress 0.4.0+

@@ -153,7 +153,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -188,7 +188,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -227,7 +227,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -265,7 +265,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -308,7 +308,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -342,7 +342,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -385,7 +385,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -432,7 +432,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -478,7 +478,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -529,7 +529,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -621,7 +621,15 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             },
                             "fastbcp_p": {
                                 "type": "integer",
-                                "description": "FastBCP parallel degree (number of threads per table export)",
+                                "minimum": -1023,
+                                "maximum": 1023,
+                                "description": (
+                                    "FastBCP parallel degree of the tables above large_table_threshold: "
+                                    "1 for one stream (default), 2 to 1023 for a fixed number of streams. "
+                                    "0 (every core of the machine) and -N (the cores divided by N) need "
+                                    "LakeXpress 0.6.16+; earlier versions run any value below 2 on one stream. "
+                                    "With n_jobs above 1, a degree of 0 or below can ask for more streams than there are cores"
+                                ),
                             },
                             "n_jobs": {
                                 "type": "integer",
@@ -630,7 +638,11 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "compression_type": {
                                 "type": "string",
                                 "enum": [e.value for e in CompressionType],
-                                "description": "Parquet compression type",
+                                "description": (
+                                    "Parquet compression type. Lz4Raw (LakeXpress 0.6.16+) is the Parquet "
+                                    "LZ4_RAW codec; Lz4 is the older, deprecated LZ4 framing, which DuckDB "
+                                    "(MotherDuck, DuckLake) refuses to read: prefer Lz4Raw, Zstd or Snappy"
+                                ),
                             },
                             "large_table_threshold": {
                                 "type": "integer",
@@ -640,7 +652,11 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                                 "type": "string",
                                 "description": (
                                     "Per-table parallelism override. This is how you configure parallelism methods "
-                                    "(Ntile, DataDriven, PhysLoc, Ctid, Rowid, RangeId, Random, Timepartition) in LakeXpress. "
+                                    "(None, Physical, Ntile, RangeId, Random, DataDriven, Timepartition, DBPartition) in LakeXpress. "
+                                    "Physical (LakeXpress 0.6.14+) splits by physical row location (PostgreSQL, SQL Server, Oracle, Netezza); "
+                                    "before 0.6.14 use the older names Ctid, Rowid and Physloc, which are still accepted, and LakeXpress 0.6.16+ sends them as Physical. "
+                                    "'SCHEMA.TABLE:None::1' keeps a table on one stream. "
+                                    "DataDriven and Timepartition fail on LakeXpress 0.6.11 to 0.6.14 (fixed in 0.6.15). "
                                     "Format: 'schema.table:method:key:degree[;...]'. "
                                     "Example: 'dbo.orders:Timepartition:o_orderdate:16;dbo.lineitem:Ntile:l_orderkey:8'. "
                                     "LakeXpress does NOT have --parallelmethod or --parallelkey flags — use this parameter instead."
@@ -707,7 +723,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -758,7 +774,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -796,7 +812,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -843,7 +859,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -897,7 +913,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -951,7 +967,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -1000,7 +1016,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -1055,7 +1071,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -1103,7 +1119,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "log_level": {
                                 "type": "string",
                                 "enum": [e.value for e in LogLevel],
-                                "description": "Logging verbosity level",
+                                "description": "Logging verbosity level. From LakeXpress 0.6.16, DEBUG also makes FastBCP log at Debug level (the queries it sends to the source)",
                             },
                             "log_dir": {
                                 "type": "string",
@@ -1555,6 +1571,26 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
             response.append(f"- {note}")
         response.append("")
 
+        # Source type and publish target known here, not in a preview:
+        # warn when the detected binary is too old for them
+        if command_builder is not None:
+            detector = command_builder.version_detector
+            version_warnings = check_version_compatibility(
+                "workflow",
+                {
+                    "source_db_type": source_type,
+                    "publish_target": publish_target or "",
+                },
+                detector.capabilities,
+                detector._detected_version,
+            )
+            if version_warnings:
+                response.append("## Version Compatibility Warnings")
+                response.append("")
+                for warning in version_warnings:
+                    response.append(f"- {warning}")
+                response.append("")
+
         return [TextContent(type="text", text="\n".join(response))]
 
     async def handle_get_version(arguments: Dict[str, Any]) -> list[TextContent]:
@@ -1624,6 +1660,11 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
             f"- Env Name: {'Yes' if caps['supports_env_name'] else 'No'}",
             f"- License Required: {'Yes' if caps['requires_license'] else 'No'}",
             f"- Unbounded Number Type: {'Yes' if caps['supports_unbounded_number_type'] else 'No'}",
+            f"- Parallel Degree 0 / Negative: {'Yes' if caps['supports_auto_parallel_degree'] else 'No'}",
+            f"- Sends --method Physical: {'Yes' if caps['sends_physical_method'] else 'No'}",
+            f"- FastBCP Debug Log with --log_level DEBUG: {'Yes' if caps['supports_fastbcp_debug_log'] else 'No'}",
+            f"- DataDriven / Timepartition Exports Broken (0.6.11-0.6.14): {'Yes' if caps['partitioned_export_broken'] else 'No'}",
+            f"- Physical in fastbcp_table_config: {'Yes' if caps['supports_physical_in_table_config'] else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1716,8 +1757,33 @@ def _build_command_explanation(request: LakeXpressRequest) -> str:
                 parts.append(f"Publish to: {p.publish_target}")
             if p.n_jobs and p.n_jobs > 1:
                 parts.append(f"Concurrent table exports: {p.n_jobs}")
+            if p.fastbcp_p is not None:
+                if p.fastbcp_p == 0:
+                    degree = "every core of the machine (LakeXpress 0.6.16+)"
+                elif p.fastbcp_p < 0:
+                    degree = (
+                        f"the cores of the machine divided by {-p.fastbcp_p} "
+                        "(LakeXpress 0.6.16+)"
+                    )
+                else:
+                    degree = str(p.fastbcp_p)
+                parts.append(
+                    f"FastBCP parallel degree of the large tables: {degree}"
+                )
+                if p.fastbcp_p < 1 and p.n_jobs and p.n_jobs > 1:
+                    parts.append(
+                        "With n_jobs above 1 and a degree of 0 or below, the "
+                        "exports together can ask for more streams than there "
+                        "are cores"
+                    )
             if p.compression_type:
                 parts.append(f"Compression: {p.compression_type.value}")
+                if p.compression_type.value == "Lz4":
+                    parts.append(
+                        "Lz4 is the deprecated LZ4 framing, which DuckDB "
+                        "(MotherDuck, DuckLake) refuses to read: prefer Lz4Raw "
+                        "(LakeXpress 0.6.16+)"
+                    )
             if p.incremental_table:
                 parts.append(
                     f"Incremental tables configured: {len(p.incremental_table)}"
@@ -1786,5 +1852,21 @@ def _build_command_explanation(request: LakeXpressRequest) -> str:
                 parts.append(f"Only runs with status: {request.cleanup.status.value}")
             if request.cleanup.dry_run:
                 parts.append("DRY RUN -- no actual deletions")
+
+    # Commands that run FastBCP: --log_level DEBUG reaches it from 0.6.16
+    exporting = {
+        CommandType.SYNC: request.sync,
+        CommandType.SYNC_EXPORT: request.sync_export,
+        CommandType.RUN: request.run,
+    }.get(cmd)
+    if (
+        exporting is not None
+        and exporting.log_level is not None
+        and exporting.log_level.value == "DEBUG"
+    ):
+        parts.append(
+            "Log level DEBUG: from LakeXpress 0.6.16, FastBCP also logs at "
+            "Debug level and prints the queries it sends to the source"
+        )
 
     return "\n".join(f"{i+1}. {part}" for i, part in enumerate(parts))
