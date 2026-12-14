@@ -213,7 +213,7 @@ class TestSecretHelpers:
 class TestSecretValidation:
     @pytest.mark.parametrize("side", ["source", "target"])
     def test_reference_in_password_with_connect_string_is_refused(self, side):
-        """RunSecrets.cs: a reference in a password option is refused when the
+        """FastTransfer 1.2: a reference in a password option is refused when the
         connection string of the same side is given."""
         conn = {
             "type": "msbulk",
@@ -450,7 +450,7 @@ class TestPointInTimeValidation:
         assert "ASOF takes lsn:<lsn> or ts:" in _errors(exc)
 
     def test_asof_with_restore_point_in_connect_string_is_refused(self):
-        """BackupAsOf.cs: the clause and a restore_point of the connection string: refused."""
+        """FastTransfer: the clause and a restore_point of the connection string: refused."""
         source = {
             "type": "backup_mssql",
             "database": "",
