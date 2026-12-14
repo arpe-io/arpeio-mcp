@@ -3,7 +3,7 @@ Version mappings and URL templates for arpe.io documentation sites.
 """
 
 FASTBCP_DOC_VERSIONS = ["0.28", "0.29", "0.30", "0.31", "0.32", "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
-FASTTRANSFER_DOC_VERSIONS = ["0.14", "0.15", "0.16", "0.17", "0.18", "1.0", "1.1"]
+FASTTRANSFER_DOC_VERSIONS = ["0.14", "0.15", "0.16", "0.17", "0.18", "1.0", "1.1", "1.2"]
 # The LakeXpress site publishes 0.3 (at /0.3/) and 0.6 (at /latest/) only; a
 # binary of another series falls back to the latest one.
 LAKEXPRESS_DOC_VERSIONS = ["0.3", "0.6"]
@@ -46,11 +46,11 @@ DOC_URLS = {
 # MigratorXpress 0.7 and 0.8 (/0.7/ and /0.8/ return 404) and LakeXpress 0.6;
 # move these aliases forward when a newer version becomes "latest".
 # FastTransfer 1.1 became "latest" on the docs site when 1.1.0 was released
-# (2026-11-24): 1.0 moved to /1.0/, and /1.1/, the path of the 1.1 preview,
-# redirects to /latest/.
+# (2026-11-24), and 1.0 moved to /1.0/. FastTransfer 1.2 became "latest" when
+# 1.2.0 was released (2026-12-14): 1.1 moved to /1.1/.
 DOC_URL_VERSION_ALIASES = {
     "fastbcp": {"1.7": "latest"},
-    "fasttransfer": {"1.1": "latest"},
+    "fasttransfer": {"1.2": "latest"},
     "lakexpress": {"0.6": "latest"},
     "migratorxpress": {"0.7": "latest", "0.8": "latest"},
 }

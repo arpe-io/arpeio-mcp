@@ -136,9 +136,15 @@ def _warnings(params, version):
 
 
 class TestRegistry:
-    def test_110_is_latest(self):
+    def test_11_series_up_to_12_same_cli_surface(self):
+        """1.1.4, 1.1.6 and 1.2.0 add no connection type, method or load mode."""
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.1.0.0"
+        assert latest == "1.2.0.0"
+        for version in ("1.1.4.0", "1.1.6.0", "1.2.0.0"):
+            caps = VERSION_REGISTRY[version]
+            assert caps.source_types == VERSION_REGISTRY["1.1.0.0"].source_types
+            assert caps.target_types == VERSION_REGISTRY["1.1.0.0"].target_types
+            assert caps.parallelism_methods == VERSION_REGISTRY["1.1.0.0"].parallelism_methods
 
     def test_110_adds_the_backup_sources_only(self):
         caps = VERSION_REGISTRY["1.1.0.0"]
@@ -908,16 +914,16 @@ class TestInfoTool:
 
 
 class TestDocVersions:
-    def test_11_is_the_latest_doc_version(self):
-        assert FASTTRANSFER_DOC_VERSIONS[-1] == "1.1"
+    def test_11_is_a_doc_version(self):
+        assert "1.1" in FASTTRANSFER_DOC_VERSIONS
         assert "1.0" in FASTTRANSFER_DOC_VERSIONS
 
-    def test_11_served_at_latest_and_10_at_its_own_path(self):
-        """1.1 is the "latest" version of the site; 1.0 moved to /1.0/."""
+    def test_11_and_10_at_their_own_paths(self):
+        """1.2 is the "latest" version of the site; 1.1 moved to /1.1/, 1.0 is at /1.0/."""
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.1": "latest"}
+        assert aliases == {"1.2": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.1", "1.1")) == (
-            "https://fasttransfer-docs.arpe.io/latest/sitemap"
+            "https://fasttransfer-docs.arpe.io/1.1/sitemap"
         )
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.0", "1.0")) == (
             "https://fasttransfer-docs.arpe.io/1.0/sitemap"
@@ -925,7 +931,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.1.0.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.1")],
+        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.2")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected

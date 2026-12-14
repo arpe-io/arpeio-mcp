@@ -27,6 +27,11 @@ from .validators import (
     SourceConnectionType,
     TargetConnectionType,
     ParallelismMethod,
+    asof_point,
+    backup_log_backups_given,
+    is_secret_reference,
+    secret_references,
+    secret_store,
     LoadMode,
     InferDataType,
     MapMethod,
@@ -138,7 +143,7 @@ def create_tools(
                             "type": {
                                 "type": "string",
                                 "enum": [e.value for e in SourceConnectionType],
-                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). The ADBC types 'adbc_mssql', 'adbc_pgsql', 'adbc_oracle', 'adbc_netezza', 'adbc_db2' (IBM Db2 for LUW, no IBM client needed) and 'adbc_teradata' (FastTransfer 1.0+) read through the bundled Arpe ADBC drivers; they work only with an adbc_* target (ADBC on both ends) and on Windows x64 / Linux x64. The backup types 'backup_mssql' (SQL Server .bak files: full and differential, compressed, striped, encrypted or TDE ones included) and 'backup_rman' (Oracle RMAN backup sets: full, level 0 and incremental level 1 to 4) (FastTransfer 1.1+) read the backup files without restoring them and without a database; they need an adbc_* target, take only the methods None and Physical, and run on Windows x64 / Linux x64.",
+                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). The ADBC types 'adbc_mssql', 'adbc_pgsql', 'adbc_oracle', 'adbc_netezza', 'adbc_db2' (IBM Db2 for LUW, no IBM client needed) and 'adbc_teradata' (FastTransfer 1.0+) read through the bundled Arpe ADBC drivers; they work only with an adbc_* target (ADBC on both ends) and on Windows x64 / Linux x64. The backup types 'backup_mssql' (SQL Server .bak files: full and differential, compressed, striped, encrypted or TDE ones included) and 'backup_rman' (Oracle RMAN backup sets: full, level 0 and incremental level 1 to 4) (FastTransfer 1.1+) read the backup files without restoring them and without a database; they need an adbc_* target, take only the methods None and Physical, and run on Windows x64 / Linux x64. backup_mssql also applies log backups (.trn) and reads a table at a point in time (FastTransfer 1.1.6+).",
                             },
                             "server": {
                                 "type": "string",
@@ -146,7 +151,7 @@ def create_tools(
                             },
                             "database": {
                                 "type": "string",
-                                "description": "Source database or service name to connect to. backup_mssql / backup_rman: the backup file names or patterns in the 'server' directory, separated by ';'. backup_mssql: the full backup, its differentials and every stripe, e.g. 'mydb_full.bak;mydb_diff_*.bak'. backup_rman: '*' and '?' in a name, '**' for any number of directories, a directory standing for its files, e.g. 'l0;l1/**'; an entry that matches nothing stops the run.",
+                                "description": "Source database or service name to connect to. backup_mssql / backup_rman: the backup file names or patterns in the 'server' directory, separated by ';'. backup_mssql: the full backup, its differentials and every stripe, e.g. 'mydb_full.bak;mydb_diff_*.bak'; FastTransfer 1.1.6+: add the log backups to read the table as of the last one, or at a point in time with ASOF(...) in the query, e.g. 'mydb_full.bak;mydb_log_*.trn' (before 1.1.6 the .trn files are ignored without a word). backup_rman: '*' and '?' in a name, '**' for any number of directories, a directory standing for its files, e.g. 'l0;l1/**'; an entry that matches nothing stops the run.",
                             },
                             "schema": {
                                 "type": "string",
@@ -158,14 +163,14 @@ def create_tools(
                             },
                             "query": {
                                 "type": "string",
-                                "description": "Custom SQL SELECT query to use as source data instead of a full table. Use when you need filtering, joins, or column selection. With the Physical method it is given next to schema and table, and filters that table. backup_mssql / backup_rman: only 'SELECT * | col [, col...] FROM [schema.]table' (backup_mssql also takes 'TOP n'); no WHERE, no join, no other SQL.",
+                                "description": "Custom SQL SELECT query to use as source data instead of a full table. Use when you need filtering, joins, or column selection. With the Physical method it is given next to schema and table, and filters that table. backup_mssql / backup_rman: only 'SELECT * | col [, col...] FROM [schema.]table' (backup_mssql also takes 'TOP n'); no WHERE, no join, no other SQL. backup_mssql (FastTransfer 1.1.6+): end it with ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) (local time of the SQL Server) or ASOF(lsn:<lsn>) to read the table as it was at that point, as RESTORE ... STOPAT would leave it, e.g. 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)'; it needs the full backup and every log backup up to the point in 'database', the FULL recovery model, and the certificate of encrypted log backups; not for the log of a TDE database nor In-Memory OLTP tables; not with backup_rman.",
                             },
                             "file_input": {
                                 "type": "string",
                                 "description": "Absolute path to a file holding the SQL query to run on the source (--fileinput), instead of a table or an inline query. Files to import (CSV, Parquet, JSON) are not given here: they are read by a 'duckdbstream' source through a query such as SELECT * FROM read_parquet('...').",
                             },
                             "user": {"type": "string", "description": "Database username. Required unless using trusted_auth, connect_string, or dsn. Backup types need no login: for an encrypted backup_mssql backup (WITH ENCRYPTION or TDE), 'user' is the private key file of the certificate ('.pvk', '.pfx', PEM...)."},
-                            "password": {"type": "string", "description": "Database password. Required when user is provided and not using trusted_auth. backup_mssql, encrypted backup: the password of the private key file given in 'user'."},
+                            "password": {"type": "string", "description": "Database password. Required when user is provided and not using trusted_auth. backup_mssql, encrypted backup: the password of the private key file given in 'user'. FastTransfer 1.2+: a secret reference instead of the password, as the whole value: '{secret:<store>:<path>}' or '{secret:<path>}' (default store: wincred on Windows, file on Linux); stores env (an environment variable of the FastTransfer process), wincred (Windows Credential Manager generic credential, Windows only), keepass ('Group/Sub/Title' or 'uuid:<UUID>' in a KeePass database set by FASTTRANSFER_SECRETS_KEEPASS_FILE) and file (a file of $CREDENTIALS_DIRECTORY, else /run/secrets: systemd credentials, Docker / Kubernetes secrets). FastTransfer reads it before connecting and logs only its name; the preview shows it unmasked. Refused with a connect_string on the same side: put the reference in the connect_string. Older versions take it literally as the password."},
                             "trusted_auth": {
                                 "type": "boolean",
                                 "description": "Use trusted (integrated) authentication instead of username/password: Windows authentication for SQL Server. With the adbc_* types: Windows SSPI or Kerberos for adbc_mssql and adbc_pgsql, Kerberos for adbc_oracle, adbc_db2 and adbc_teradata; refused by adbc_netezza.",
@@ -173,7 +178,7 @@ def create_tools(
                             },
                             "connect_string": {
                                 "type": "string",
-                                "description": "Full native connection string. Use instead of server/user/password for custom formats (e.g., Oracle TNS). adbc_* types take the driver's own vocabulary, not ADO.NET keywords: 'uri=postgresql://user:password@host:5432/db' (sqlserver://, oracle://, netezza://, db2://, teradata://), with driver options after ';'; percent-encode '@', ':' and '/' in the password. Prefer server/user/password for them. backup_mssql / backup_rman: the driver options given directly ('adbc.arpemsbackup.*' / 'adbc.arpeorabackup.*'), instead of server/user/password; an option there wins over the FASTTRANSFER_INDEX_DIR and FASTTRANSFER_BACKUP_RESTORE_* environment variables.",
+                                "description": "Full native connection string. Use instead of server/user/password for custom formats (e.g., Oracle TNS). adbc_* types take the driver's own vocabulary, not ADO.NET keywords: 'uri=postgresql://user:password@host:5432/db' (sqlserver://, oracle://, netezza://, db2://, teradata://), with driver options after ';'; percent-encode '@', ':' and '/' in the password. Prefer server/user/password for them. backup_mssql / backup_rman: the driver options given directly ('adbc.arpemsbackup.*' / 'adbc.arpeorabackup.*'), instead of server/user/password; an option there wins over the FASTTRANSFER_INDEX_DIR and FASTTRANSFER_BACKUP_RESTORE_* environment variables. backup_mssql: the files are then given as 'adbc.arpemsbackup.path=...;adbc.arpemsbackup.file=\"full.bak;log_*.trn\"'; 'adbc.arpemsbackup.restore_log=false' reads the full and differential backups without the log backups (1.1.6+); a restore_point here cannot be combined with ASOF(...) in the query. FastTransfer 1.2+: a secret reference '{secret:<store>:<path>}' can be the whole value of any key ('...;Password={secret:wincred:DWH_loader}', 'adbc.arpemssql.password={secret:...}') or the password of the user in a uri= ('uri=postgresql://loader:{secret:file:pg_loader}@host:5432/db'). adbc_* (FastTransfer 1.1.6+): a TLS profile written here ('tls_profile=pqc', also 'TLS Profile=', 'TlsProfile=', 'adbc.<driver>.tls_profile=', or '?tls_profile=' in the uri=) wins over FASTTRANSFER_SOURCE_STRICT_SECURITY / FASTTRANSFER_TARGET_STRICT_SECURITY; two different profiles stop the run.",
                             },
                             "dsn": {
                                 "type": "string",
@@ -208,7 +213,7 @@ def create_tools(
                                 "description": "Target table name. The table must already exist in the target database, unless load_mode is Create (FastTransfer 1.1+), which creates it from the source. With an adbc_* target it is used exactly as typed (quoted identifier): write it in its stored case ('ORDERS' on Oracle, Db2 and Teradata; 'orders' on PostgreSQL).",
                             },
                             "user": {"type": "string", "description": "Database username. Required unless using trusted_auth or connect_string."},
-                            "password": {"type": "string", "description": "Database password. Required when user is provided and not using trusted_auth."},
+                            "password": {"type": "string", "description": "Database password. Required when user is provided and not using trusted_auth. FastTransfer 1.2+: a secret reference instead of the password, as the whole value: '{secret:<store>:<path>}' or '{secret:<path>}' (default store: wincred on Windows, file on Linux); stores env (an environment variable of the FastTransfer process), wincred (Windows Credential Manager generic credential, Windows only), keepass ('Group/Sub/Title' or 'uuid:<UUID>' in a KeePass database set by FASTTRANSFER_SECRETS_KEEPASS_FILE) and file (a file of $CREDENTIALS_DIRECTORY, else /run/secrets: systemd credentials, Docker / Kubernetes secrets). FastTransfer reads it before connecting and logs only its name; the preview shows it unmasked. Refused with a connect_string on the same side: put the reference in the connect_string. Older versions take it literally as the password."},
                             "trusted_auth": {
                                 "type": "boolean",
                                 "description": "Use trusted (integrated) authentication instead of username/password: Windows authentication for SQL Server. With the adbc_* types: Windows SSPI or Kerberos for adbc_mssql and adbc_pgsql, Kerberos for adbc_oracle, adbc_db2 and adbc_teradata; refused by adbc_netezza.",
@@ -216,7 +221,7 @@ def create_tools(
                             },
                             "connect_string": {
                                 "type": "string",
-                                "description": "Full native connection string. Use instead of server/user/password for custom formats. adbc_* types take the driver's own vocabulary ('uri=sqlserver://user:password@host:1433/?database=db', with driver options after ';'), not ADO.NET keywords.",
+                                "description": "Full native connection string. Use instead of server/user/password for custom formats. adbc_* types take the driver's own vocabulary ('uri=sqlserver://user:password@host:1433/?database=db', with driver options after ';'), not ADO.NET keywords. FastTransfer 1.2+: a secret reference '{secret:<store>:<path>}' can be the whole value of any key ('...;Password={secret:wincred:DWH_loader}', 'adbc.arpemssql.password={secret:...}') or the password of the user in a uri= ('uri=postgresql://loader:{secret:file:pg_loader}@host:5432/db'). adbc_* (FastTransfer 1.1.6+): a TLS profile written here ('tls_profile=pqc', also 'TLS Profile=', 'TlsProfile=', 'adbc.<driver>.tls_profile=', or '?tls_profile=' in the uri=) wins over FASTTRANSFER_SOURCE_STRICT_SECURITY / FASTTRANSFER_TARGET_STRICT_SECURITY; two different profiles stop the run.",
                             },
                         },
                         "required": ["type", "database", "schema", "table"],
@@ -416,6 +421,7 @@ def create_tools(
 
         try:
             # Extract os_type before passing to TransferRequest (not part of the model)
+            os_type_given = "os_type" in arguments
             os_type = arguments.pop("os_type", "linux")
 
             # Auto-suggest parallelism if not specified
@@ -467,6 +473,16 @@ def create_tools(
                 command_builder.version_detector._detected_version,
             )
 
+            # Secret references (FastTransfer 1.2+): where they run
+            references = _secret_references_of(arguments)
+            if os_type_given and os_type == "linux" and any(
+                secret_store(ref) == "wincred" for ref in references
+            ):
+                version_warnings.append(
+                    "The wincred secret store (Windows Credential Manager) is available on "
+                    "Windows only: on Linux use the file, keepass or env store"
+                )
+
             # Build command
             command = command_builder.build_command(request)
 
@@ -499,6 +515,17 @@ def create_tools(
                 response.append(auto_parallelism_note)
                 response.append("To override, re-call with explicit `method` and `degree` in options.")
 
+            if references:
+                response.append("")
+                response.append(
+                    "**Secret references** (FastTransfer 1.2+): FastTransfer reads "
+                    + ", ".join(f"`{ref}`" for ref in references)
+                    + " before it connects, and logs only their names; a secret that cannot be "
+                    "read stops the run before any connection. In PowerShell write each "
+                    "reference between single quotes (`'{secret:...}'`): unquoted, `{...}` is a "
+                    "script block. The execute tool passes them unchanged."
+                )
+
             if version_warnings:
                 response.append("")
                 response.append("## Version Compatibility Warnings")
@@ -520,7 +547,8 @@ def create_tools(
                 "3. Set `confirmation: true` to proceed",
                 "",
                 "## Security Notice:",
-                "- Passwords are masked in this preview (shown as ******)",
+                "- Passwords are masked in this preview (shown as ******); a password given as a "
+                "secret reference (`{secret:...}`) is shown, since it names the secret, not its value",
                 "- The actual execution will use the real passwords you provided",
                 "- All executions are logged (with masked passwords) to: "
                 + log_dir_display,
@@ -719,6 +747,8 @@ def create_tools(
                 "- `Physical` (FastTransfer 1.0+) splits on the physical row location of PostgreSQL, Oracle, SQL Server and Netezza sources; other sources use a key-based method",
                 "- ADBC (FastTransfer 1.0+): the `adbc_*` types need ADBC on both ends, an `adbc_*` source with an `adbc_*` target, and are never mixed with a native type. Windows x64 and Linux x64 only. Db2 is a target only through `adbc_db2`; file imports (`duckdbstream`) use a native target",
                 "- Backup files (FastTransfer 1.1+): `backup_mssql` (SQL Server `.bak`) and `backup_rman` (Oracle RMAN backup sets) are read without restoring them and without a database, into an `adbc_*` target only. `server` is the directory of the backup files, `database` their names or patterns separated by `;`. Methods `None` and `Physical` only. Windows x64 and Linux x64 only",
+                "- `backup_mssql` (FastTransfer 1.1.6+): log backups (`.trn`) given with the full backup are applied, and `ASOF(ts:...)` / `ASOF(lsn:...)` at the end of the query reads the table at a point in time",
+                "- Secret references (FastTransfer 1.2+): `{secret:<store>:<path>}` in place of any password, on every pair",
             ]
         )
 
@@ -842,6 +872,10 @@ def create_tools(
             f"- Settings File: {'Yes' if caps['supports_settings_file'] else 'No'}",
             f"- License Path: {'Yes' if caps['supports_license_path'] else 'No'}",
             f"- License Required: {'Yes' if caps.get('requires_license') else 'No'}",
+            f"- Create Load Mode: {'Yes' if caps.get('supports_create_load_mode') else 'No'}",
+            f"- Backup Point in Time / Log Backups (backup_mssql): {'Yes' if caps.get('supports_backup_point_in_time') else 'No'}",
+            f"- TLS Profiles (FASTTRANSFER_*_STRICT_SECURITY): {'Yes' if caps.get('supports_tls_profiles') else 'No'}",
+            f"- Secret References: {'Yes' if caps.get('supports_secret_references') else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1033,8 +1067,28 @@ def create_tools(
                 "- The latest version the files hold is read (full + differential, level 0 + incrementals). A backup that "
                 "could be the newest and cannot be used stops the run with the target untouched, `Truncate` included. "
                 "`FASTTRANSFER_BACKUP_RESTORE_MODE=best_effort` reads the newest usable version instead; "
-                "`FASTTRANSFER_BACKUP_RESTORE_POINT=full` reads the last full (or level 0) backup only\n"
-                "- The first read indexes each backup (minutes on a large compressed one) and saves the index for the next runs; "
+                "`FASTTRANSFER_BACKUP_RESTORE_POINT=full` reads the last full (or level 0) backup only "
+                "(1.1.6+ also `set:<id>` and `asof:<time>`"
+                + (", and `lsn:` / `ts:` for a point in time without a query" if source_type == "backup_mssql" else "")
+                + ")\n"
+                + (
+                    "- **Log backups** (1.1.6+): `.trn` files among the files (`mydb_full.bak;mydb_log_*.trn`, or in "
+                    "`adbc.arpemsbackup.file`) are applied: the table is read as of the end of the last one. Before 1.1.6 "
+                    "they were ignored without a word. `adbc.arpemsbackup.restore_log=false` in `connect_string` reads the "
+                    "full and differential backups alone\n"
+                    "- **Point in time** (1.1.6+): end the query with `ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])` (local time of the "
+                    "SQL Server) or `ASOF(lsn:<lsn>)`, e.g. `SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)`: the "
+                    "table as `RESTORE ... STOPAT` would leave it, the transactions still open at that point undone; every "
+                    "`Physical` stream and the table created by `Create` read the same point. Needs the FULL recovery model, "
+                    "the full (or differential) backup and every log backup from it up to the point with no gap, and the "
+                    "certificate of log backups taken `WITH ENCRYPTION`; no Change Data Capture. Not supported: the log of a "
+                    "TDE database, In-Memory OLTP tables. One point per read: `ASOF` with "
+                    "`adbc.arpemsbackup.restore_point` in `connect_string` is refused\n"
+                    "- `Create` (1.1.4+) gives the target table the column types declared in the backup\n"
+                    if source_type == "backup_mssql"
+                    else "- Point-in-time reads (`ASOF`) are for `backup_mssql` only\n"
+                )
+                + "- The first read indexes each backup (minutes on a large compressed one) and saves the index for the next runs; "
                 "`FASTTRANSFER_INDEX_DIR` (a fully qualified path) sets its directory\n"
                 "- Driver options (`adbc.arpemsbackup.*` / `adbc.arpeorabackup.*`) go in a `connect_string`, which replaces "
                 "`server` / `user` / `password` and wins over the environment variables"
@@ -1065,7 +1119,9 @@ def create_tools(
                         if target_type in ("adbc_pgsql", "adbc_netezza")
                         else ""
                     )
-                    + "- `use_work_tables` is refused and `batch_size` has no effect"
+                    + "- TLS profile (FastTransfer 1.1.6+): `FASTTRANSFER_TARGET_STRICT_SECURITY` = `default`, `pqc`, "
+                    "`cnsa2` or `cnsa1`; a profile in the target `connect_string` wins\n"
+                    "- `use_work_tables` is refused and `batch_size` has no effect"
                 )
         elif source_is_adbc != target_is_adbc:
             adbc_tip = (
@@ -1085,6 +1141,14 @@ def create_tools(
                 "- `adbc_pgsql` and `adbc_netezza` negotiate TLS by default: against a server without TLS, set the "
                 "`FASTTRANSFER_ADBC_SSLMODE` environment variable (`disable`, `prefer`, `require`, `verify-ca` or "
                 "`verify-full`; FastTransfer 1.1+). An `sslmode` in the `connect_string` wins\n"
+                "- **TLS profiles** (FastTransfer 1.1.6+): `FASTTRANSFER_SOURCE_STRICT_SECURITY` / "
+                "`FASTTRANSFER_TARGET_STRICT_SECURITY` = `default`, `pqc` (TLS 1.3, hybrid post-quantum ML-KEM only), "
+                "`cnsa2` (TLS 1.3, ML-KEM-1024, AES-256) or `cnsa1` (TLS 1.2+, P-384, AES-256-GCM), one per end; a strict "
+                "profile fails the connection instead of falling back. A profile in the `connect_string` (`tls_profile=`, "
+                "`TLS Profile=`, `TlsProfile=`, `adbc.<driver>.tls_profile=`, or `?tls_profile=` in the `uri=`) wins; "
+                "neither set: the host-wide `ARPEIO_ADBC_TLS_PROFILE` applies. Only `adbc_mssql` (`pqc` / `cnsa2`, TDS 8.0 "
+                "strict encryption) verifies the server certificate; elsewhere add a verifying mode, e.g. "
+                "`FASTTRANSFER_ADBC_SSLMODE=verify-full`\n"
                 "- Connect with `server` / `database` / `user` / `password` (or `trusted_auth`, not on Netezza); "
                 "a `connect_string` uses the driver's `uri=...` form, not ADO.NET keywords\n"
                 "- `use_work_tables` is refused and `batch_size` has no effect\n"
@@ -1140,6 +1204,32 @@ def create_tools(
             response.append(target_tip)
             response.append("")
 
+        response.append("### Passwords: secret references (FastTransfer 1.2+)")
+        response.append(
+            "- Give `password` as `{secret:<store>:<path>}` (or `{secret:<path>}`, default store `wincred` on Windows, "
+            "`file` on Linux): FastTransfer reads the secret before connecting and logs only its name "
+            "(`Target password : secret wincred:DWH_PROD_loader`); a secret that cannot be read stops the run before any "
+            "connection. Older versions take the reference literally as the password\n"
+            "- Stores: `env` (an environment variable of the FastTransfer process), `wincred` (Windows Credential "
+            "Manager generic credential, Windows only), `keepass` (`Group/Sub/Title` or `uuid:<UUID>` in a KeePass 2 "
+            "database, read by FastTransfer itself), `file` (a file of `$CREDENTIALS_DIRECTORY`, else `/run/secrets`: "
+            "systemd credentials, Docker and Kubernetes secrets)\n"
+            "- In a `connect_string`: the whole value of any key (`Password={secret:...}`), or the password of the user "
+            "in a `uri=`. A reference in `password` is refused when the same side has a `connect_string`\n"
+            "- Settings: the `Secrets` section of the settings file, or `FASTTRANSFER_SECRETS_STORE`, "
+            "`FASTTRANSFER_SECRETS_KEEPASS_FILE`, `FASTTRANSFER_SECRETS_KEEPASS_KEY`, "
+            "`FASTTRANSFER_SECRETS_KEEPASS_PASSWORD` (itself a reference, e.g. `{secret:wincred:KeePassMaster}`) and "
+            "`FASTTRANSFER_SECRETS_FILE_DIR`, which win over the file\n"
+            "- PowerShell: write the reference between single quotes (`'{secret:...}'`)"
+            + (
+                "\n- Oracle native provider (`oraodp`, `orabulk`, `oradirect`): a secret holding both `'` and `\"` "
+                "cannot be written in its connection string"
+                if {source_type, target_type} & {"oraodp", "orabulk", "oradirect"}
+                else ""
+            )
+        )
+        response.append("")
+
         response.extend([
             "### 4. Execute",
             "Call `fasttransfer_execute_transfer` with the command from the preview.",
@@ -1188,6 +1278,17 @@ def create_tools(
     return tools, handle_call
 
 
+def _secret_references_of(arguments: Dict[str, Any]) -> List[str]:
+    """The secret references of the source and target passwords and connection strings."""
+    references: List[str] = []
+    for side in ("source", "target"):
+        conn = arguments.get(side) or {}
+        if is_secret_reference(conn.get("password")):
+            references.append(conn["password"])
+        references.extend(secret_references(conn.get("connect_string")))
+    return list(dict.fromkeys(references))
+
+
 def _build_transfer_explanation(request: TransferRequest) -> str:
     """Build a human-readable explanation of what the transfer will do."""
     parts = []
@@ -1214,9 +1315,29 @@ def _build_transfer_explanation(request: TransferRequest) -> str:
             if request.source.connect_string
             else f"files '{request.source.database}' in directory '{request.source.server or '.'}'"
         )
+        point = asof_point(request.source.query) if request.source.type.lower() == "backup_mssql" else None
+        logs = request.source.type.lower() == "backup_mssql" and backup_log_backups_given(
+            {
+                "database": request.source.database,
+                "connect_string": request.source.connect_string,
+            }
+        )
+        if point:
+            version = (
+                f"The table is read as it was at {point} (ASOF, FastTransfer 1.1.6+), as RESTORE ... "
+                f"STOPAT would leave it: the log applied up to that point, the transactions still "
+                f"open there undone"
+            )
+        elif logs:
+            version = (
+                "The log backups (.trn) among the files are applied (FastTransfer 1.1.6+): the table "
+                "is read as of the end of the last one"
+            )
+        else:
+            version = "The latest version the files hold is read"
         parts.append(
             f"Read {read} from {what} ({request.source.type}), without restoring them: {where}. "
-            f"The latest version the files hold is read; the first read indexes each backup "
+            f"{version}; the first read indexes each backup "
             f"(FASTTRANSFER_INDEX_DIR sets the index directory)"
         )
     elif request.source.file_input:

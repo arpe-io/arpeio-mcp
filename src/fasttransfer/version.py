@@ -11,6 +11,13 @@ from dataclasses import dataclass, replace
 from typing import Dict, FrozenSet, Optional
 
 from ..base.version_detector import ToolVersion
+from .validators import (
+    asof_point,
+    backup_driver_option,
+    backup_log_backups_given,
+    is_secret_reference,
+    secret_references,
+)
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,18 @@ class VersionCapabilities:
     # 1.1+: host:port accepted as a SQL Server --sourceserver / --targetserver
     # by the native types (handed to the driver as host,port)
     supports_mssql_host_colon_port: bool = False
+    # 1.1.4+: load mode Create from a backup source gives the target table the
+    # column types declared in the backup (generic types before)
+    supports_backup_declared_types: bool = False
+    # 1.1.6+: backup_mssql at a point in time (ASOF(ts:|lsn:) in the query,
+    # FASTTRANSFER_BACKUP_RESTORE_POINT lsn: / ts: / set: / asof:), and the log
+    # backups (.trn) among the files applied (ignored before)
+    supports_backup_point_in_time: bool = False
+    # 1.1.6+: TLS profiles of the adbc_* ends (FASTTRANSFER_SOURCE_STRICT_SECURITY,
+    # FASTTRANSFER_TARGET_STRICT_SECURITY, tls_profile in the connection string)
+    supports_tls_profiles: bool = False
+    # 1.2+: secret references {secret:<store>:<path>} in place of a password
+    supports_secret_references: bool = False
 
 
 # Parallel methods added after 0.16, with the first version that accepts them
@@ -60,6 +79,13 @@ BACKUP_TYPES = frozenset(["backup_mssql", "backup_rman"])
 BACKUP_MIN_VERSION = "1.1.0.0"
 CREATE_MIN_VERSION = "1.1.0.0"
 CREATE_LOAD_MODES = frozenset(["Create", "Replace"])
+
+# backup_mssql: Create takes the declared types (1.1.4); point in time and log
+# backups applied, TLS profiles (1.1.6); secret references (1.2)
+BACKUP_DECLARED_TYPES_MIN_VERSION = "1.1.4.0"
+POINT_IN_TIME_MIN_VERSION = "1.1.6.0"
+TLS_PROFILE_MIN_VERSION = "1.1.6.0"
+SECRETS_MIN_VERSION = "1.2.0.0"
 
 # Native connection types whose server is a SQL Server name: host:port is
 # accepted from 1.1 (adbc_mssql took it from 1.0)
@@ -457,6 +483,31 @@ VERSION_REGISTRY["1.1.0.0"] = replace(
     supports_mssql_host_colon_port=True,
 )
 
+# 1.1.1 to 1.1.3: bundled drivers updated, no CLI change.
+# 1.1.4: load mode Create from a backup source takes the column types declared
+# in the backup (datetime2(7), money, nvarchar(60)...) instead of generic ones.
+VERSION_REGISTRY["1.1.4.0"] = replace(
+    VERSION_REGISTRY["1.1.0.0"], supports_backup_declared_types=True
+)
+# 1.1.5: bundled driver update. 1.1.6: backup_mssql reads a table at a point in
+# time (ASOF(ts:...) / ASOF(lsn:...) at the end of the query;
+# FASTTRANSFER_BACKUP_RESTORE_POINT takes lsn:, ts:, set: and asof:), and applies
+# the log backups (.trn) among the files (they were ignored, without a word);
+# TLS profiles of the adbc_* ends (FASTTRANSFER_SOURCE_STRICT_SECURITY,
+# FASTTRANSFER_TARGET_STRICT_SECURITY).
+VERSION_REGISTRY["1.1.6.0"] = replace(
+    VERSION_REGISTRY["1.1.4.0"],
+    supports_backup_point_in_time=True,
+    supports_tls_profiles=True,
+)
+# 1.2.0: secret references {secret:<store>:<path>} in the password options and
+# connection strings (stores env, wincred, keepass, file; FASTTRANSFER_SECRETS_*
+# variables and the Secrets section of the settings file). Same connection
+# types, parallel methods and load modes as 1.1.
+VERSION_REGISTRY["1.2.0.0"] = replace(
+    VERSION_REGISTRY["1.1.6.0"], supports_secret_references=True
+)
+
 
 def check_version_compatibility(
     params: dict,
@@ -548,6 +599,9 @@ def check_version_compatibility(
             f"without a query, or use 'fast'"
         )
 
+    warnings.extend(_backup_mssql_warnings(source, options, capabilities, ver_str))
+    warnings.extend(_secret_warnings(source, target, capabilities, ver_str))
+
     # SQL Server host:port: before 1.1 the native types took it for a host name
     # and failed after the connect timeout (adbc_mssql accepts it from 1.0)
     if not capabilities.supports_mssql_host_colon_port:
@@ -630,4 +684,79 @@ def check_version_compatibility(
             f"use_work_tables or upgrade to 1.0.0+"
         )
 
+    return warnings
+
+
+def _backup_mssql_warnings(source: dict, options: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """backup_mssql: log backups, point in time and Create (1.1.4 to 1.1.6)."""
+    warnings: list[str] = []
+    if (source.get("type") or "").strip().lower() != "backup_mssql":
+        return warnings
+    if not capabilities.supports_create_load_mode:
+        return warnings  # the backup source itself is already reported
+    query = source.get("query")
+    point = asof_point(query)
+    logs = backup_log_backups_given(source)
+    restore_point = backup_driver_option(source.get("connect_string"), "restore_point") or ""
+    if not capabilities.supports_backup_point_in_time:
+        if point:
+            warnings.append(
+                f"ASOF({point}) in the query (a table at a point in time) requires "
+                f"FastTransfer {POINT_IN_TIME_MIN_VERSION}+, but detected version is "
+                f"{ver_str}: the clause is not understood there"
+            )
+        if logs:
+            warnings.append(
+                f"Log backups (.trn) among the backup_mssql files are applied by FastTransfer "
+                f"{POINT_IN_TIME_MIN_VERSION}+; detected version {ver_str} ignores them without "
+                f"a word and reads the table as in the full and differential backups"
+            )
+        if restore_point.lower().startswith(("lsn:", "ts:")):
+            warnings.append(
+                f"adbc.arpemsbackup.restore_point={restore_point} (a point in time) needs the "
+                f"ArpeMSBackup driver bundled from FastTransfer {POINT_IN_TIME_MIN_VERSION}, but "
+                f"detected version is {ver_str}"
+            )
+    elif point and not logs:
+        warnings.append(
+            f"ASOF({point}) replays the log up to that point: give the log backups (.trn) "
+            f"with the full backup, every one from it up to the point with no gap "
+            f"(e.g. 'erp_full.bak;erp_log_*.trn')"
+        )
+    if (
+        not capabilities.supports_backup_declared_types
+        and options.get("load_mode") in CREATE_LOAD_MODES
+    ):
+        warnings.append(
+            f"Load mode '{options.get('load_mode')}' from a backup_mssql source creates the "
+            f"target table with generic column types before FastTransfer "
+            f"{BACKUP_DECLARED_TYPES_MIN_VERSION} (detected version is {ver_str}; a SQL Server "
+            f"target can fail on a datetime column): create the table first, or upgrade"
+        )
+    return warnings
+
+
+def _secret_warnings(source: dict, target: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """Secret references {secret:...}: FastTransfer 1.2+; Oracle native types."""
+    warnings: list[str] = []
+    for side, conn in (("source", source), ("target", target)):
+        conn_type = (conn.get("type") or "").strip().lower()
+        password = conn.get("password")
+        in_password = is_secret_reference(password) and not conn.get("connect_string")
+        in_connect = secret_references(conn.get("connect_string"))
+        if not (in_password or in_connect):
+            continue
+        where = "password" if in_password else "connect_string"
+        if not capabilities.supports_secret_references:
+            warnings.append(
+                f"Secret reference in the {side} {where} requires FastTransfer "
+                f"{SECRETS_MIN_VERSION}+, but detected version is {ver_str}, which takes "
+                f"'{{secret:...}}' literally as the value: write the password, or upgrade"
+            )
+        elif conn_type in ("oraodp", "orabulk", "oradirect"):
+            warnings.append(
+                f"{side} {conn_type}: a secret holding both a single and a double quote "
+                f"cannot be written in the Oracle provider's connection string; "
+                f"FastTransfer stops and names the reference"
+            )
     return warnings

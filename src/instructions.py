@@ -20,7 +20,7 @@ Choose the right tool based on what the user wants to accomplish:
 | Goal | Tool | Notes |
 |------|------|-------|
 | Export DB table/query to files (CSV, Parquet, JSON, etc.) | **FastBCP** | Outputs to local disk or cloud storage (S3, Azure, GCS, OneLake) |
-| Transfer data from one database to another | **FastTransfer** | Direct DB-to-DB, no intermediate files; 1.1+ can create the target table and read SQL Server / Oracle RMAN backup files |
+| Transfer data from one database to another | **FastTransfer** | Direct DB-to-DB, no intermediate files; 1.1+ can create the target table and read SQL Server / Oracle RMAN backup files; 1.2+ reads passwords from secret stores |
 | Pipeline from DB to a cloud lakehouse as Parquet | **LakeXpress** | Targets: Snowflake, Databricks, Fabric, BigQuery, Redshift, MotherDuck, Glue, DuckLake |
 | Migrate schema + data across database platforms | **MigratorXpress** | Handles DDL translation, PK/FK/AK copy, and parallel data transfer |
 | Read / bulk-load a database as Apache Arrow from code | **Arpe ADBC drivers** | Libraries, not CLIs: call `adbc_info`; no preview/execute step |
@@ -360,6 +360,73 @@ query and split the rows wrongly with a table: use another method before \
 1.1); a query with `QUALIFY`, a named `WINDOW` or `CONNECT BY` lost that \
 clause under a parallel method; an `adbc_db2` target now commits every 50,000 \
 rows on each stream of a parallel load.
+
+## FastTransfer 1.2 notes
+
+Some of these features came in 1.1.x releases: the version is given for each.
+
+- **Secret references** (1.2+): `password` can be `{secret:<store>:<path>}` \
+or `{secret:<path>}` (default store `wincred` on Windows, `file` on Linux) \
+instead of the password, as its whole value. Stores: `env` (an environment \
+variable of the FastTransfer process), `wincred` (a generic credential of the \
+Windows Credential Manager, Windows only), `keepass` (an entry \
+`Group/Sub/Title` or `uuid:<UUID>` of a KeePass 2 database, read by \
+FastTransfer itself) and `file` (a file of `$CREDENTIALS_DIRECTORY`, else \
+`/run/secrets`: systemd credentials, Docker and Kubernetes secrets). In a \
+`connect_string` a reference is the whole value of any key \
+(`Password={secret:...}`), or the password of the user in a `uri=`. A \
+reference in `password` is refused when the same side has a \
+`connect_string`. FastTransfer reads the secrets before connecting (one that \
+cannot be read stops the run) and logs `secret <store>:<path>`, never the \
+value; the preview shows a reference unmasked. Settings: the `Secrets` section \
+of the settings file, or `FASTTRANSFER_SECRETS_STORE`, \
+`FASTTRANSFER_SECRETS_KEEPASS_FILE`, `FASTTRANSFER_SECRETS_KEEPASS_KEY`, \
+`FASTTRANSFER_SECRETS_KEEPASS_PASSWORD` and `FASTTRANSFER_SECRETS_FILE_DIR` \
+(set before the run; the MCP does not set environment variables). In \
+PowerShell write a reference between single quotes. The Oracle native types \
+(`oraodp`, `orabulk`, `oradirect`) cannot take a secret holding both `'` and \
+`"`. Before 1.2 a reference is taken literally as the password. Prefer a \
+reference to a plain password when the user names a vault or a secret store.
+- **Log backups applied** (`backup_mssql`, 1.1.6+): `.trn` files given with \
+the full (and differential) backups in `database` (or \
+`adbc.arpemsbackup.file`) are applied: the table is read as of the end of the \
+last one. Before 1.1.6 they were ignored without a word and the table was \
+read as in the full and differential backups. \
+`adbc.arpemsbackup.restore_log=false` in `connect_string` reads the full and \
+differential backups alone.
+- **A table at a point in time** (`backup_mssql`, 1.1.6+): end the query with \
+`ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])` (local time of the SQL Server) or \
+`ASOF(lsn:<lsn>)`: the table as `RESTORE ... STOPAT` would leave it, the \
+transactions still open at that point undone; every `Physical` stream and the \
+table created by `Create` read the same point. Without a query: \
+`FASTTRANSFER_BACKUP_RESTORE_POINT=ts:...` or `lsn:...` (from 1.1.6 the \
+variable also takes `set:<id>` and `asof:<time>`, besides `latest` and \
+`full`). Needs the FULL recovery model, the full (or differential) backup and \
+every log backup from it up to the point with no gap, and the certificate of \
+log backups taken `WITH ENCRYPTION`; no Change Data Capture. Not supported: \
+the log of a TDE database, In-Memory OLTP tables, and `backup_rman`. `ASOF` \
+with `adbc.arpemsbackup.restore_point` in `connect_string` is refused (one \
+point per read).
+- **TLS profiles** (`adbc_*`, 1.1.6+): `FASTTRANSFER_SOURCE_STRICT_SECURITY` \
+/ `FASTTRANSFER_TARGET_STRICT_SECURITY` = `default`, `pqc` (TLS 1.3, hybrid \
+post-quantum ML-KEM only), `cnsa2` (TLS 1.3, ML-KEM-1024, AES-256) or `cnsa1` \
+(TLS 1.2+, P-384, AES-256-GCM); a strict profile fails the connection instead \
+of falling back, any other value stops the run. A profile in the \
+`connect_string` (`tls_profile=`, `TLS Profile=`, `TlsProfile=`, \
+`adbc.<driver>.tls_profile=`, or `?tls_profile=` in the `uri=`) wins; neither \
+set, the host-wide `ARPEIO_ADBC_TLS_PROFILE` applies. Only `adbc_mssql` \
+(`pqc` / `cnsa2`, TDS 8.0 strict encryption, SQL Server 2022+) verifies the \
+server certificate: elsewhere a profile restricts the algorithms only, so add \
+a verifying mode such as `FASTTRANSFER_ADBC_SSLMODE=verify-full`. Set on a \
+native type, the variable is ignored with a warning.
+- **Also**: `Create` from a `backup_mssql` source gives the target table the \
+column types declared in the backup (1.1.4+; generic types before). Column \
+names beyond the Basic Multilingual Plane (emoji) are matched by `map_method` \
+`Name` on `adbc_mssql` targets (1.2+). Password masking in the logs hardened \
+(1.2+).
+- **Bundled drivers in 1.2.0**: ArpeMSSQL 0.8.10, ArpePGSQL 0.5.11, \
+ArpeOracle 0.5.3, ArpeNetezza 0.3.16, ArpeDb2 0.4.8, ArpeTeradata 0.4.3, \
+ArpeMSBackup 0.10.0, ArpeOraBackup 0.4.1.
 
 ## Parallelism in LakeXpress
 
