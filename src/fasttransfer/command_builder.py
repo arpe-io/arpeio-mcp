@@ -15,6 +15,7 @@ from .validators import (
     BACKUP_TYPES,
     ConnectionConfig,
     TransferRequest,
+    is_secret_reference,
     native_source_type,
 )
 from .version import VERSION_REGISTRY, VersionCapabilities
@@ -44,6 +45,20 @@ class CommandBuilder(BaseCommandBuilder):
         "-g",
         "-G",
     }
+
+    # Password options whose value can be a secret reference (FastTransfer 1.2+)
+    PASSWORD_FLAGS = {"--sourcepassword", "--targetpassword", "-x", "-X"}
+
+    def mask_password(self, command: List[str]) -> List[str]:
+        """Mask the passwords and connection strings, except a password option that
+        holds a secret reference ({secret:...}): it names the secret, not its value,
+        and FastTransfer logs it as given too. Connection strings stay masked whole,
+        as they can hold a plain password next to a reference."""
+        masked = super().mask_password(command)
+        for i in range(1, len(command)):
+            if command[i - 1] in self.PASSWORD_FLAGS and is_secret_reference(command[i]):
+                masked[i] = command[i]
+        return masked
 
     def _create_version_detector(self) -> BaseVersionDetector:
         """Create a FastTransfer version detector."""
@@ -223,6 +238,10 @@ class CommandBuilder(BaseCommandBuilder):
             "requires_license": caps.requires_license,
             "supports_create_load_mode": caps.supports_create_load_mode,
             "supports_mssql_host_colon_port": caps.supports_mssql_host_colon_port,
+            "supports_backup_declared_types": caps.supports_backup_declared_types,
+            "supports_backup_point_in_time": caps.supports_backup_point_in_time,
+            "supports_tls_profiles": caps.supports_tls_profiles,
+            "supports_secret_references": caps.supports_secret_references,
         }
 
 
@@ -346,6 +365,8 @@ def get_supported_combinations() -> Dict[str, List[str]]:
         ],
         # FastTransfer 1.1+: backup files read without restoring them, by the
         # bundled backup drivers. Source only; the target is an adbc_* type.
+        # backup_mssql also applies log backups (.trn) and reads a point in
+        # time (1.1.6+).
         "Backup files (backup_mssql: SQL Server .bak; backup_rman: Oracle RMAN "
         "backup sets; FastTransfer 1.1+, adbc_* target only)": [
             "SQL Server (adbc_mssql)",

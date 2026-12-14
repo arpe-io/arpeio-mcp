@@ -134,13 +134,185 @@ def _backup_query_re(top: bool, max_qualifiers: int) -> "re.Pattern[str]":
 BACKUP_QUERY_FORMS = {
     "backup_mssql": (
         _backup_query_re(top=True, max_qualifiers=1),
-        "SELECT [TOP n] * | col1, col2, ... FROM [schema.]table",
+        "SELECT [TOP n] * | col1, col2, ... FROM [schema.]table "
+        "[ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) | ASOF(lsn:<lsn>)]",
     ),
     "backup_rman": (
         _backup_query_re(top=False, max_qualifiers=2),
         "SELECT * | col1, col2, ... FROM [schema.]table",
     ),
 }
+
+# --------------------------------------------------------------------------- #
+# Secret references (FastTransfer 1.2+): {secret:<store>:<path>} or
+# {secret:<path>} (default store: wincred on Windows, file on Linux), as the
+# whole value of --sourcepassword / --targetpassword, as the whole value of any
+# key of a connection string, or as the password of the user in a uri=.
+# --------------------------------------------------------------------------- #
+
+SECRET_PREFIX = "{secret:"
+SECRET_STORES = ("env", "wincred", "keepass", "file")
+_SECRET_IN_TEXT = re.compile(r"\{secret:[^{}]*\}")
+# Oracle native providers: a secret holding both ' and " cannot be written in
+# their connection string (FastTransfer stops and names the reference).
+ORACLE_NATIVE_TYPES = frozenset(["oraodp", "orabulk", "oradirect"])
+
+
+def is_secret_reference(value: Optional[str]) -> bool:
+    """Whether a password option holds a secret reference (FastTransfer reads a
+    value starting with ``{secret:`` as one)."""
+    return isinstance(value, str) and value.startswith(SECRET_PREFIX)
+
+
+def secret_references(text: Optional[str]) -> list:
+    """The secret references written in a connection string (or any value)."""
+    if not isinstance(text, str):
+        return []
+    return _SECRET_IN_TEXT.findall(text)
+
+
+def secret_store(reference: str) -> Optional[str]:
+    """The store a reference names (``env``, ``wincred``, ``keepass``, ``file``),
+    or None when it uses the default store."""
+    body = reference[len(SECRET_PREFIX):].rstrip("}")
+    store, sep, _ = body.partition(":")
+    return store.lower() if sep and store.lower() in SECRET_STORES else None
+
+
+# --------------------------------------------------------------------------- #
+# backup_mssql driver options and files
+# --------------------------------------------------------------------------- #
+
+
+def backup_driver_option(connect_string: Optional[str], name: str) -> Optional[str]:
+    """Value of the driver option ``adbc.arpemsbackup.<name>`` in a backup_mssql
+    --sourceconnectstring, unquoted, or None when it is absent."""
+    if not connect_string:
+        return None
+    match = re.search(
+        rf'(?:^|;)\s*adbc\.arpemsbackup\.{re.escape(name)}\s*=\s*("[^"]*"|[^;]*)',
+        connect_string,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return match.group(1).strip().strip('"').strip()
+
+
+def names_log_backups(files: Optional[str]) -> bool:
+    """Whether backup files (names or patterns separated by ';') include log
+    backups (.trn, any case), as FastTransfer 1.1.6+ looks for them."""
+    if not isinstance(files, str):
+        return False
+    return any(
+        entry.strip().strip('"').lower().endswith(".trn")
+        for entry in files.split(";")
+        if entry.strip()
+    )
+
+
+def backup_log_backups_given(source: dict) -> bool:
+    """Whether a backup_mssql source names log backups: in --sourcedatabase, or
+    in adbc.arpemsbackup.file of --sourceconnectstring."""
+    connect_string = source.get("connect_string")
+    files = backup_driver_option(connect_string, "file") if connect_string else source.get("database")
+    return names_log_backups(files)
+
+
+# --------------------------------------------------------------------------- #
+# ASOF(...): a backup_mssql table at a point in time (FastTransfer 1.1.6+)
+# --------------------------------------------------------------------------- #
+
+# ASOF( ... ) after a name, as FastTransfer looks for it in the live SQL.
+_ASOF_CLAUSE = re.compile(
+    r"(?<=[\w\]\"`])\s+(?P<clause>ASOF\s*\(\s*(?P<body>[^)]*?)\s*\))",
+    re.IGNORECASE,
+)
+# The body: lsn: or ts:, the value bare or between single quotes.
+_ASOF_BODIES = (
+    re.compile(r"^'\s*(?P<kind>lsn|ts)\s*:\s*(?P<value>[^'\s]+)\s*'$", re.IGNORECASE),
+    re.compile(r"^(?P<kind>lsn|ts)\s*:\s*'(?P<value>[^'\s]+)'$", re.IGNORECASE),
+    re.compile(r"^(?P<kind>lsn|ts)\s*:\s*(?P<value>[^'\s]+)$", re.IGNORECASE),
+)
+ASOF_FORMS = "ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) or ASOF(lsn:<lsn>)"
+
+
+def _live_sql(sql: str) -> str:
+    """The query with comments, string literals and quoted names blanked out,
+    every character in its place (their delimiters kept)."""
+    s = list(sql)
+    n, i = len(s), 0
+    while i < n:
+        c = s[i]
+        if c == "-" and i + 1 < n and s[i + 1] == "-":
+            while i < n and s[i] != "\n":
+                s[i] = " "
+                i += 1
+        elif c == "/" and i + 1 < n and s[i + 1] == "*":
+            depth = 0
+            while i < n:
+                if s[i] == "/" and i + 1 < n and s[i + 1] == "*":
+                    depth += 1
+                    s[i] = s[i + 1] = " "
+                    i += 2
+                elif s[i] == "*" and i + 1 < n and s[i + 1] == "/":
+                    s[i] = s[i + 1] = " "
+                    i += 2
+                    depth -= 1
+                    if depth == 0:
+                        break
+                else:
+                    s[i] = " "
+                    i += 1
+        elif c in ("'", '"', "["):
+            close = "]" if c == "[" else c
+            i += 1
+            while i < n:
+                if s[i] == close and not (i + 1 < n and s[i + 1] == close):
+                    break
+                if s[i] == close:
+                    s[i] = " "
+                    i += 1
+                s[i] = " "
+                i += 1
+            i += 1
+        else:
+            i += 1
+    return "".join(s)
+
+
+def extract_asof(sql: Optional[str]) -> tuple:
+    """The query without its ASOF(...) clause and the point it names
+    (``lsn:...`` / ``ts:...``), or (sql, None) when it has none.
+
+    Raises ValueError for a clause that names no point, or for several clauses.
+    """
+    if not isinstance(sql, str):
+        return sql, None
+    matches = list(_ASOF_CLAUSE.finditer(_live_sql(sql)))
+    if not matches:
+        return sql, None
+    if len(matches) > 1:
+        raise ValueError(
+            "ASOF(...) is given more than once in the query: a read is of one table at one point"
+        )
+    match = matches[0]
+    body = sql[match.start("body"):match.end("body")]
+    for pattern in _ASOF_BODIES:
+        parsed = pattern.match(body)
+        if parsed:
+            point = f"{parsed.group('kind').lower()}:{parsed.group('value')}"
+            return sql[: match.start("clause")] + sql[match.end("clause"):], point
+    raise ValueError(f"ASOF takes lsn:<lsn> or ts:<YYYY-MM-DDTHH:MM:SS[.fff]>, not '{body}'")
+
+
+def asof_point(sql: Optional[str]) -> Optional[str]:
+    """The point of an ASOF(...) clause of the query, or None (also when the clause is malformed)."""
+    try:
+        return extract_asof(sql)[1]
+    except ValueError:
+        return None
+
 
 # Connection types whose --sourceserver / --targetserver names a SQL Server
 # (FastTransfer 1.1 checks its syntax before any connection); oledb counts
@@ -347,6 +519,16 @@ class ConnectionConfig(BaseModel):
     @model_validator(mode="after")
     def validate_mutual_exclusivity(self):
         """Validate mutually exclusive connection parameters."""
+        # FastTransfer 1.2 refuses a secret reference in a password option when the
+        # connection string of the same side is given: the option is not used then.
+        if self.connect_string and is_secret_reference(self.password):
+            raise ValueError(
+                "password is not used with connect_string: the secret would not be "
+                "read. Put the reference in the connect_string, as the whole value of "
+                "a key (e.g. 'Password={secret:wincred:DWH_loader}') or as the "
+                "password of the user in a uri= "
+                "('uri=postgresql://loader:{secret:file:pg_loader}@host:5432/db')"
+            )
         # connect_string excludes individual connection params
         if self.connect_string:
             conflicts = []
@@ -578,9 +760,17 @@ class TransferRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_backup_source(self):
-        """Backup sources (FastTransfer 1.1+): methods None or Physical, restricted query."""
+        """Backup sources (FastTransfer 1.1+): methods None or Physical, restricted query,
+        ASOF(...) with backup_mssql only (1.1.6+)."""
         source_type = self.source.type.lower()
         if source_type not in BACKUP_TYPES:
+            # ASOF(lsn:|ts:) is a point in time of a SQL Server backup: FastTransfer
+            # would send the clause to the source database as part of the SQL.
+            if self.source.query and asof_point(self.source.query):
+                raise ValueError(
+                    f"ASOF(...) reads a SQL Server backup at a point in time: source "
+                    f"type backup_mssql only, not {self.source.type}"
+                )
             return self
         method = self.options.method.value
         if method not in BACKUP_METHODS:
@@ -590,8 +780,21 @@ class TransferRequest(BaseModel):
                 f"use method None or Physical"
             )
         if self.source.query:
+            query, point = extract_asof(self.source.query)
+            if point and source_type != "backup_mssql":
+                raise ValueError(
+                    f"ASOF(...) reads a SQL Server backup at a point in time: source "
+                    f"type backup_mssql only, not {self.source.type}"
+                )
+            if point:
+                given = backup_driver_option(self.source.connect_string, "restore_point")
+                if given:
+                    raise ValueError(
+                        f"The query reads ASOF({point}) and the source connect_string sets "
+                        f"adbc.arpemsbackup.restore_point={given}: give the point once"
+                    )
             pattern, form = BACKUP_QUERY_FORMS[source_type]
-            if not pattern.match(self.source.query):
+            if not pattern.match(query):
                 raise ValueError(
                     f"With {self.source.type}, 'query' is limited to {form} "
                     f"(no WHERE, no join, no other SQL); give 'schema' and 'table' "
