@@ -151,6 +151,11 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_env_name": caps.supports_env_name,
             "requires_license": caps.requires_license,
             "supports_unbounded_number_type": caps.supports_unbounded_number_type,
+            "supports_auto_parallel_degree": caps.supports_auto_parallel_degree,
+            "sends_physical_method": caps.sends_physical_method,
+            "supports_fastbcp_debug_log": caps.supports_fastbcp_debug_log,
+            "partitioned_export_broken": caps.partitioned_export_broken,
+            "supports_physical_in_table_config": caps.supports_physical_in_table_config,
         }
 
     def _build_global_options(self, params) -> List[str]:
@@ -466,12 +471,16 @@ def get_supported_capabilities() -> Dict[str, Any]:
             "MariaDB (mariadb)",
             "SAP HANA (saphana)",
             "Teradata (teradata, 0.4.0+)",
+            'IBM Db2 for LUW (db2, 0.6.14+; "ds_type": "db2" in the credentials file)',
+            'IBM Netezza (netezza, 0.6.14+; "ds_type": "netezza" in the credentials file)',
         ],
         "Source Extraction (0.6.3+)": [
             "SQL Server, PostgreSQL, Teradata: FastBCP ADBC driver by default; "
             '"use_adbc": false on the source entry of the credentials file selects the native driver',
             'Oracle: native driver by default; "use_adbc": true selects ADBC (recommended when publishing to Snowflake)',
             "MySQL, MariaDB, SAP HANA: native driver only",
+            'Db2 (0.6.14+): ADBC only (adbc_db2, FastBCP 1.7.0+); "use_adbc": false is refused',
+            'Netezza (0.6.14+): ADBC by default (adbc_netezza); "use_adbc": false selects the native nzsql connector',
         ],
         "Log Databases": [
             "SQL Server (sqlserver)",
@@ -499,7 +508,14 @@ def get_supported_capabilities() -> Dict[str, Any]:
             "DuckLake (ducklake)",
             "Amazon Redshift (redshift, 0.4.0+ - supports internal COPY or external Spectrum)",
         ],
-        "Compression Types": ["Zstd", "Snappy", "Gzip", "Lz4", "None"],
+        "Compression Types": [
+            "Zstd",
+            "Snappy",
+            "Gzip",
+            "Lz4 (deprecated LZ4 framing; DuckDB, so MotherDuck and DuckLake, refuses it)",
+            "Lz4Raw (0.6.16+, Parquet LZ4_RAW codec)",
+            "None",
+        ],
         "Commands": {
             "lxdb init": "Create the metadata database schema (0.4.0+; renamed from logdb init)",
             "lxdb drop": "Drop the metadata database schema",
@@ -520,9 +536,12 @@ def get_supported_capabilities() -> Dict[str, Any]:
     }
 
 
-# FastBCP method LakeXpress picks to split a table above --large_table_threshold
-# (the other sources are read by a single thread unless --fastbcp_table_config
-# sets a key-based method)
+# Physical row locator FastBCP uses to split a table above
+# --large_table_threshold: LakeXpress sent these names as --method up to 0.6.15
+# and sends Physical from 0.6.16, which FastBCP resolves to the same locator.
+# Netezza (0.6.14+) is split by data slice and is not listed here. The other
+# sources are read by a single thread unless --fastbcp_table_config sets a
+# key-based method.
 _PHYSICAL_SPLIT_METHODS = {
     "postgresql": "Ctid",
     "sqlserver": "Physloc",
@@ -662,7 +681,8 @@ def suggest_workflow(
         notes.append(note)
         notes.append(
             "Oracle: a table above --large_table_threshold is split between "
-            "--fastbcp_p threads with the Rowid method, which needs "
+            "--fastbcp_p threads by ROWID (the Rowid method, sent as Physical "
+            "from LakeXpress 0.6.16), which needs "
             "SELECT_CATALOG_ROLE on the source user: FastBCP reads the extents "
             "of the table from DBA_EXTENTS, DBA_SEGMENTS and DBA_OBJECTS to "
             "build the ROWID ranges (SELECT on these three views is enough). "
@@ -679,16 +699,101 @@ def suggest_workflow(
             "upgrade, so grant the role or set None::1 for these tables first."
         )
     if source in _PHYSICAL_SPLIT_METHODS:
+        locator = _PHYSICAL_SPLIT_METHODS[source]
         notes.append(
             "LakeXpress 0.6.9+ splits a table above --large_table_threshold "
             "set with --incremental_table between the --fastbcp_p threads, "
-            f"with the {_PHYSICAL_SPLIT_METHODS[source]} method, like a "
+            f"with the {locator} method, like a "
             "full export of that table, for the baseline and for the "
             "increments (up to 0.6.8 it is read by a single thread unless a "
             "key-based method is set). A run of such a table holds one file "
             "per thread, and some can be empty. "
             "To keep a single thread for a table, set --fastbcp_table_config "
             "'SCHEMA.TABLE:None::1'."
+        )
+        notes.append(
+            "LakeXpress 0.6.16+ sends --method Physical to FastBCP, which "
+            f"resolves it to {locator} for this source (FastBCP logs "
+            f"'Physical ({locator})'); up to 0.6.15 it sent {locator} by name. "
+            "In --fastbcp_table_config, set Physical from 0.6.14 and "
+            f"{locator} on older versions: before 0.6.14 LakeXpress stored "
+            "the method FastBCP prints (Physical (" + locator + ")) and a "
+            "re-run of the job can pass it back, which FastBCP refuses. "
+            f"{locator} is still accepted and sent as Physical from 0.6.16. "
+            "FastBCP deprecated the Ctid, Rowid and Physloc names in 1.4 and "
+            "announces their removal in 2.0."
+        )
+    elif source in ("db2", "netezza"):
+        notes.append(
+            f"The {source} source needs LakeXpress 0.6.14+. It is set in the "
+            f'credentials file with "ds_type": "{source}", "auth_mode": '
+            '"classic", server, database, username and password. LakeXpress '
+            "runs its metadata queries through the ADBC driver embedded in "
+            "its binary, so the license needs the ADBC driver block, also "
+            "for the native connector: without it the run exits 13."
+        )
+        if source == "db2":
+            notes.append(
+                "Db2 for LUW only (not Db2 for i or z/OS); port 50000 by "
+                "default, TLS off by default (sslmode disable, require, "
+                "verify-ca, verify-full, with sslrootcert; Db2 serves TLS on "
+                'a separate port). FastBCP exports through adbc_db2: "use_adbc": '
+                "false is refused (exit 10), and a FastBCP older than 1.7.0 "
+                "given with --fastbcp_dir_path stops the run with exit 34. "
+                "Schema and table names are matched as the catalog stores "
+                "them (upper case unless created quoted); only base tables "
+                "are exported. A large table is exported on one stream unless "
+                "--fastbcp_table_config sets RangeId, Ntile, Random, "
+                "DataDriven, Timepartition or DBPartition (Physical is "
+                "replaced by None with a warning in 0.6.16). A table with a "
+                "TIME column cannot be published to DuckLake."
+            )
+        else:
+            notes.append(
+                "Netezza: not yet run by LakeXpress against a Netezza server. "
+                "Port 5480 by default; a connection sees one database. FastBCP "
+                'exports through adbc_netezza by default, or nzsql with "use_adbc": '
+                "false, which accepts sslmode prefer only (another mode is "
+                "refused, exit 10). A large table is exported with --method "
+                "Physical, one file per data slice (<table>_chunk_NNN.parquet); "
+                "--fastbcp_p only limits how many slices are read at once. "
+                "Fixed-length BINARY(n) columns cannot be read by the ADBC driver."
+            )
+    if destination != "local":
+        notes.append(
+            "From LakeXpress 0.6.11, after the export of a table LakeXpress "
+            "lists its folder and deletes the files an earlier export left "
+            "there: the storage credentials need the right to list and to "
+            "delete files, not only to write them (s3:ListBucket and "
+            "s3:DeleteObject on S3; storage.objects.list and "
+            "storage.objects.delete on GCS, so Storage Object User rather than "
+            "Storage Object Creator). Without it the table fails ('Could not "
+            "list the folder' or 'Could not delete') and the run exits 40 or 41."
+        )
+    notes.append(
+        "LakeXpress 0.6.11 to 0.6.14 fail every DataDriven or Timepartition "
+        "export set in --fastbcp_table_config ('The files written for ... are "
+        "in N folders', exit code 41) although FastBCP wrote the files: use "
+        "0.6.15+ for these methods."
+    )
+    notes.append(
+        "From LakeXpress 0.6.10 an incremental table is written to "
+        "<sub_path>/<schema>/<table>/<run folder>/ (the run folder was above "
+        "the schema folder before); files already exported are not moved."
+    )
+    if (publish_target or "").lower() in ("motherduck", "ducklake"):
+        notes.append(
+            "DuckDB, which reads the files for MotherDuck and DuckLake, "
+            "refuses the deprecated Lz4 codec: use --compression_type Lz4Raw "
+            "(LakeXpress 0.6.16+), Zstd or Snappy."
+        )
+    if (publish_target or "").lower() == "motherduck":
+        notes.append(
+            "MotherDuck: before LakeXpress 0.6.16 a view or table over a "
+            "DataDriven or Timepartition export fails with 'No files found' "
+            "(the files are in partition sub-folders), and a DataDriven export "
+            "on cloud storage is read from the folder of one partition value "
+            "only. 0.6.16 reads <table folder>/**/*.parquet."
         )
     if (publish_target or "").lower() == "snowflake":
         notes.append(
@@ -717,7 +822,10 @@ def suggest_workflow(
             "To configure parallelism in LakeXpress, use config create parameters: "
             "--fastbcp_p <degree> for global parallelism, or "
             "--fastbcp_table_config 'schema.table:method:key:degree;...' for per-table overrides. "
-            "Available methods: Ntile, DataDriven, PhysLoc, Ctid, Rowid, RangeId, Random, Timepartition. "
+            "Available methods: None, Physical, Ntile, RangeId, Random, DataDriven, Timepartition, DBPartition. "
+            "Physical (LakeXpress 0.6.14+) splits by physical row location (PostgreSQL, SQL Server, Oracle, Netezza); "
+            "the older names Ctid, Rowid and Physloc, to use before 0.6.14, are still accepted and are sent as Physical from LakeXpress 0.6.16. "
+            "--fastbcp_p 0 (every core) and -N (cores divided by N) need LakeXpress 0.6.16+. "
             "LakeXpress does NOT have --parallelmethod or --parallelkey flags."
         ),
     }
