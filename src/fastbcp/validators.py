@@ -10,6 +10,9 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from src.base.backup_asof import extract_asof
+from src.base.secret_references import is_secret_reference
+
 
 class CaseInsensitiveEnum(str, Enum):
     """Enum whose values are matched case-insensitively.
@@ -127,7 +130,11 @@ def _backup_query_re(max_qualifiers: int) -> "re.Pattern[str]":
 
 
 BACKUP_QUERY_FORMS = {
-    "backup_mssql": (_backup_query_re(1), "SELECT * | col1, col2, ... FROM [schema.]table"),
+    "backup_mssql": (
+        _backup_query_re(1),
+        "SELECT * | col1, col2, ... FROM [schema.]table "
+        "[ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) | ASOF(lsn:<lsn>)]",
+    ),
     "backup_rman": (
         _backup_query_re(2),
         "SELECT * | col1, col2, ... FROM [[container.]owner.]table",
@@ -139,9 +146,9 @@ BACKUP_QUERY_FORMS = {
 BACKUP_MSSQL_CHANGE_READ_MODES = frozenset(["changes", "net_changes", "deletes"])
 
 
-def backup_driver_option(connect_string: Optional[str], name: str) -> Optional[str]:
+def backup_driver_option_text(connect_string: Optional[str], name: str) -> Optional[str]:
     """Value of the driver option ``adbc.arpemsbackup.<name>`` in a backup_mssql
-    --sourceconnectstring, lower-cased and unquoted, or None when it is absent."""
+    --sourceconnectstring, unquoted, or None when it is absent."""
     if not connect_string:
         return None
     match = re.search(
@@ -151,7 +158,13 @@ def backup_driver_option(connect_string: Optional[str], name: str) -> Optional[s
     )
     if not match:
         return None
-    return match.group(1).strip().strip('"').strip().lower()
+    return match.group(1).strip().strip('"').strip()
+
+
+def backup_driver_option(connect_string: Optional[str], name: str) -> Optional[str]:
+    """As backup_driver_option_text, lower-cased: for the options that are keywords."""
+    value = backup_driver_option_text(connect_string, name)
+    return None if value is None else value.lower()
 
 
 def backup_database_entries(database: Optional[str]) -> list:
@@ -337,6 +350,16 @@ class SourceConnectionConfig(BaseModel):
     @model_validator(mode="after")
     def validate_mutual_exclusivity(self):
         """Validate mutually exclusive connection parameters."""
+        # FastBCP 1.8.1 refuses a secret reference in --sourcepassword next to a
+        # connection string for every type, the backup types included.
+        if self.connect_string and is_secret_reference(self.password):
+            raise ValueError(
+                "password is not used with connect_string: the secret would not be "
+                "read. Put the reference in the connect_string, as the whole value of "
+                "a key (e.g. 'Password={secret:wincred:DWH_reader}') or as the "
+                "password of the user in a uri= "
+                "('uri=postgresql://reader:{secret:file:pg_reader}@host:5432/db')"
+            )
         # connect_string excludes individual connection params. With the
         # backup types it only sets driver options, next to --server (and the
         # key file in --user / --password for backup_mssql).
@@ -558,7 +581,8 @@ class ExportRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_backup_source(self):
-        """Backup files: methods None or Physical, restricted --query."""
+        """Backup files: methods None or Physical, restricted --query, ASOF(...)
+        with backup_mssql only (1.8.1+)."""
         source_type = self.source.type.lower()
         if source_type not in BACKUP_TYPES:
             return self
@@ -569,8 +593,11 @@ class ExportRequest(BaseModel):
                 f"{source_type} ==> use method None or Physical (resolved to Pages)"
             )
         if self.source.query:
+            query, point = extract_asof(self.source.query)
+            if point:
+                self._check_point_in_time(source_type, point)
             pattern, form = BACKUP_QUERY_FORMS[source_type]
-            if not pattern.match(self.source.query):
+            if not pattern.match(query):
                 raise ValueError(
                     f"With {source_type}, 'query' is limited to {form} "
                     f"(no WHERE, JOIN or other clause); give 'schema' and 'table' "
@@ -592,6 +619,26 @@ class ExportRequest(BaseModel):
                     f"(nor with FASTBCP_APPLY_SOURCEDB_LOGS=true)"
                 )
         return self
+
+    def _check_point_in_time(self, source_type: str, point: str) -> None:
+        """ASOF(...) of a backup query: what FastBCP or its driver refuses."""
+        if source_type != "backup_mssql":
+            raise ValueError(
+                f"ASOF(...) reads a SQL Server backup at a point in time: source "
+                f"type backup_mssql only, not {source_type}"
+            )
+        connect_string = self.source.connect_string
+        given = backup_driver_option_text(connect_string, "restore_point")
+        if given:
+            raise ValueError(
+                f"The query reads ASOF({point}) and connect_string sets "
+                f"adbc.arpemsbackup.restore_point={given}: give the point once"
+            )
+        if backup_driver_option(connect_string, "restore_log") == "false":
+            raise ValueError(
+                f"ASOF({point}) applies the log up to that point: it cannot be combined "
+                f"with adbc.arpemsbackup.restore_log=false"
+            )
 
     @model_validator(mode="after")
     def validate_method_compatibility(self):
@@ -668,8 +715,9 @@ class ExportRequest(BaseModel):
                     f"'{self.source.type}'.{hint}"
                 )
 
-        # Since FastBCP 1.4, Physical, Physloc and Rowid need schema + table
-        if method in (
+        # Since FastBCP 1.4, Physical, Physloc and Rowid need schema + table. Not
+        # on backup files: the driver slices the table its query names.
+        if source_type not in BACKUP_TYPES and method in (
             ParallelismMethod.PHYSICAL,
             ParallelismMethod.PHYSLOC,
             ParallelismMethod.ROWID,

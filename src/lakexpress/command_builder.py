@@ -156,6 +156,12 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_fastbcp_debug_log": caps.supports_fastbcp_debug_log,
             "partitioned_export_broken": caps.partitioned_export_broken,
             "supports_physical_in_table_config": caps.supports_physical_in_table_config,
+            "supports_publish_n_jobs": caps.supports_publish_n_jobs,
+            "supports_parquet_row_group_size": caps.supports_parquet_row_group_size,
+            "supports_resume_force": caps.supports_resume_force,
+            "publishes_per_table": caps.publishes_per_table,
+            "keeps_every_increment": caps.keeps_every_increment,
+            "supports_oracle_scn_bound": caps.supports_oracle_scn_bound,
         }
 
     def _build_global_options(self, params) -> List[str]:
@@ -307,6 +313,12 @@ class CommandBuilder(BaseCommandBuilder):
             cmd.extend(["-p", str(params.fastbcp_p)])
         if params.n_jobs is not None:
             cmd.extend(["--n_jobs", str(params.n_jobs)])
+        if params.publish_n_jobs is not None:
+            cmd.extend(["--publish_n_jobs", str(params.publish_n_jobs)])
+        if params.parquet_row_group_size is not None:
+            cmd.extend(
+                ["--parquet_row_group_size", str(params.parquet_row_group_size)]
+            )
         if params.compression_type:
             cmd.extend(["--compression_type", params.compression_type.value])
         if params.large_table_threshold is not None:
@@ -374,6 +386,8 @@ class CommandBuilder(BaseCommandBuilder):
             cmd.extend(["--sync_id", params.sync_id])
         if params.resume:
             cmd.append("--resume")
+            if params.force:
+                cmd.append("--force")
         if params.run_id:
             cmd.extend(["--run_id", params.run_id])
         if params.auth_file:
@@ -525,7 +539,8 @@ def get_supported_capabilities() -> Dict[str, Any]:
             "config create": "Create a new sync configuration",
             "config delete": "Delete an existing sync configuration",
             "config list": "List all sync configurations",
-            "sync": "Execute full sync (export + publish)",
+            "sync": "Execute full sync (export + publish; 0.7.0+ publishes each table as soon as it is exported on Snowflake)",
+            "sync --resume": "Finish an incomplete run (--force, 0.7.0+: a run left 'running' by a process that is gone)",
             "sync[export]": "Execute export step only",
             "sync[publish]": "Execute publish step only",
             "run": "Legacy YAML-driven execution (0.4.0+ prefers config create + sync)",
@@ -698,6 +713,19 @@ def suggest_workflow(
             "that worked without the role fails on its large tables after the "
             "upgrade, so grant the role or set None::1 for these tables first."
         )
+        notes.append(
+            "Oracle, incremental on ORA_ROWSCN: from LakeXpress 0.7.1 (not "
+            "released yet) the upper bound is the current SCN of the database, "
+            "read once per run, instead of MAX(ORA_ROWSCN), which scans the "
+            "table. It needs SELECT on SYS.V_$DATABASE (or "
+            "SELECT_CATALOG_ROLE) or EXECUTE on SYS.DBMS_FLASHBACK on the "
+            "source user: without either, the run logs a WARNING and keeps "
+            "MAX(ORA_ROWSCN). The watermark then moves on every run. Unless "
+            "the table was created with ROWDEPENDENCIES, ORA_ROWSCN is kept "
+            "per block: rows that did not change are exported again, so use "
+            "upsert or delete_insert, not append (e.g. --incremental_table "
+            "'SALES.ORDERS:ORA_ROWSCN:bigint!upsert')."
+        )
     if source in _PHYSICAL_SPLIT_METHODS:
         locator = _PHYSICAL_SPLIT_METHODS[source]
         notes.append(
@@ -802,7 +830,39 @@ def suggest_workflow(
             "0.6.8+ for incremental tables published to Snowflake (append, upsert "
             "and delete_insert were fixed in that version)."
         )
+        notes.append(
+            "From LakeXpress 0.7.0, sync on Snowflake publishes each table as soon "
+            "as its export completes, and its watermark moves right after. "
+            "config create --publish_n_jobs N (1 to 256, default: --n_jobs) sets "
+            "how many tables are published at the same time, each on its own "
+            "Snowflake connection. sync[export], sync[publish] and run keep the "
+            "two steps. When the publish cannot be set up, the exports still run, "
+            "nothing is published and the exit code is 46 (47 with failed exports)."
+        )
+    if (publish_target or "").lower() in ("redshift", "databricks", "fabric"):
+        notes.append(
+            "Redshift, Databricks (managed tables) and Fabric Warehouse: from "
+            "LakeXpress 0.7.0 each run of an incremental table adds its rows to "
+            "the table. Before, the table held only the rows of its last run."
+        )
+        if publish_target.lower() == "databricks":
+            notes.append(
+                "Databricks external tables still show the last run of an "
+                "incremental table only (LakeXpress logs a warning): use "
+                "--publish_method internal to keep every increment."
+            )
+        elif publish_target.lower() == "redshift":
+            notes.append(
+                "Redshift external tables (0.7.0+) read the whole folder of an "
+                "incremental table. After a watermark reset, delete the folders of "
+                "the earlier baseline: the publish is refused while they remain."
+            )
     if publish_target:
+        notes.append(
+            "From LakeXpress 0.7.0, a sync that exits 40 (some tables failed) "
+            "still publishes the tables it exported and moves their watermarks; "
+            "run sync --resume to finish the others (47 when a publish failed too)."
+        )
         notes.append(
             "From LakeXpress 0.6.8, the incremental watermark of a table moves "
             "when the table is published, not when it is exported: a run that was "
@@ -811,6 +871,23 @@ def suggest_workflow(
             "between overlap: publish the latest run, as sync[publish] does by "
             "default."
         )
+
+    notes.append(
+        "After a crash or a kill, sync --resume finishes the latest incomplete "
+        "run (--run_id picks another one). From LakeXpress 0.7.0 a run still "
+        "marked running is refused with exit code 1, and the message prints the "
+        "command to use: sync --resume --force, only when no other process is "
+        "running it. --resume with nothing to resume, or with an unknown --run_id, "
+        "exits 45 (it was 1)."
+    )
+    notes.append(
+        "Parquet row groups: config create --parquet_row_group_size ROWS (1 to "
+        "100000000, LakeXpress 0.7.0+) is saved with the sync and applies to "
+        "every run, --resume included. Without it, FASTBCP_RGSIZE exported in the "
+        "shell applies, or else the FastBCP default. On a LakeXpress database "
+        "created before 0.7.0, the first use of this option (or of "
+        "--publish_n_jobs) fails with the ALTER TABLE statement to run."
+    )
 
     return {
         "source_type": source_type,

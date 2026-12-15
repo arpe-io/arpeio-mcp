@@ -226,7 +226,7 @@ class TestVersionDetector:
         caps = detector.capabilities
 
         # Should get the latest known capabilities
-        assert caps == VERSION_REGISTRY["0.6.16"]
+        assert caps == VERSION_REGISTRY["0.7.1"]
 
     @patch("src.base.version_detector.subprocess.run")
     def test_capabilities_undetected_version(self, mock_run):
@@ -243,7 +243,7 @@ class TestVersionDetector:
         caps = detector.capabilities
 
         # Should fall back to latest known
-        assert caps == VERSION_REGISTRY["0.6.16"]
+        assert caps == VERSION_REGISTRY["0.7.1"]
 
     def test_registry_028_source_completeness(self):
         """Test that 0.2.8 registry has all expected source databases."""
@@ -665,7 +665,7 @@ class TestRegistry0611To0616:
         assert old.supports_fastbcp_debug_log is False
 
     @patch("src.base.version_detector.subprocess.run")
-    def test_0616_is_latest_known(self, mock_run):
+    def test_0616_detected(self, mock_run):
         mock_result = Mock()
         mock_result.stdout = "LakeXpress 0.6.16 (build 2026-12-08T12:00:00Z)\n"
         mock_result.stderr = ""
@@ -678,7 +678,6 @@ class TestRegistry0611To0616:
             "LakeXpress",
         )
         assert detector.detect() == ToolVersion(parts=(0, 6, 16))
-        assert detector._sorted_versions[-1][0] == ToolVersion(parts=(0, 6, 16))
         assert detector.capabilities is VERSION_REGISTRY["0.6.16"]
 
     @patch("src.base.version_detector.subprocess.run")
@@ -801,7 +800,7 @@ class TestLakeXpressDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("0.6.16", "0.6"), ("0.6.9", "0.6"), ("0.6.8", "0.6"), ("0.6.5", "0.6"), ("0.3.5", "0.3"), ("0.4.10", "0.6"), (None, "0.6")],
+        [("0.7.1", "0.7"), ("0.7.0", "0.7"), ("0.6.16", "0.7"), ("0.6.5", "0.7"), ("0.3.5", "0.3"), ("0.4.10", "0.7"), (None, "0.7")],
     )
     def test_best_doc_version(self, detected, expected):
         from src.doc_search.cache import best_version_for
@@ -812,10 +811,10 @@ class TestLakeXpressDocVersions:
             == expected
         )
 
-    def test_06_is_served_at_latest(self):
+    def test_07_is_served_at_latest(self):
         from src.doc_search.doc_versions import DOC_URL_VERSION_ALIASES, DOC_URLS
 
-        version = DOC_URL_VERSION_ALIASES["lakexpress"].get("0.6", "0.6")
+        version = DOC_URL_VERSION_ALIASES["lakexpress"].get("0.7", "0.7")
         assert (
             DOC_URLS["lakexpress"].format(version=version)
             == "https://lakexpress-docs.arpe.io/latest/sitemap"

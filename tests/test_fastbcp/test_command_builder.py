@@ -342,7 +342,7 @@ class TestCommandBuilder:
 
         command = command_builder.build_command(request)
         assert "--timestamped" in command
-        assert "--merge" in command
+        assert command[command.index("--merge") + 1] == "true"
 
     def test_build_command_decimal_separator(self, command_builder):
         """Test building command with decimal separator."""

@@ -8,7 +8,17 @@ to their known capabilities, plus a compatibility check function.
 from dataclasses import dataclass, replace
 from typing import Dict, FrozenSet, Optional
 
-from .validators import backup_driver_option, has_backup_paths, names_log_backups
+from src.base.backup_asof import asof_point
+from src.base.secret_references import is_secret_reference, secret_references
+
+from .validators import (
+    BACKUP_TYPES,
+    backup_database_entries,
+    backup_driver_option,
+    backup_driver_option_text,
+    has_backup_paths,
+    names_log_backups,
+)
 
 
 @dataclass(frozen=True)
@@ -38,6 +48,15 @@ class VersionCapabilities:
     # backup_mssql applies the log backups (.trn) named in --database, reads
     # FASTBCP_APPLY_SOURCEDB_LOGS, and its --database takes paths and ** (1.7.5+)
     supports_backup_mssql_log_backups: bool = False
+    # backup_mssql at a point in time: ASOF(ts:|lsn:) at the end of the query,
+    # lsn: / ts: in FASTBCP_BACKUP_RESTORE_POINT (1.8.1+)
+    supports_backup_mssql_point_in_time: bool = False
+    # {secret:<store>:<path>} in place of a password (1.8.1+)
+    supports_secret_references: bool = False
+    # FASTBCP_SOURCE_STRICT_SECURITY and tls_profile on the adbc_* types (1.8.1+)
+    supports_tls_profiles: bool = False
+    # --merge true stops the run for .parquet, .json and .xlsx outputs (1.8.1+)
+    refuses_merge_parquet_json_xlsx: bool = False
 
 
 # First FastBCP release accepting each ADBC connection type
@@ -668,6 +687,20 @@ VERSION_REGISTRY["1.7.5.0"] = _extends(
     VERSION_REGISTRY["1.7.4.0"], supports_backup_mssql_log_backups=True
 )
 
+# 1.8.1 (1.7.6 and 1.8.0 were release candidates only): secret references,
+# backup_mssql at a point in time, TLS profiles, --merge true refused for
+# Parquet, JSON and Excel. No new command-line option.
+VERSION_REGISTRY["1.8.1.0"] = _extends(
+    VERSION_REGISTRY["1.7.5.0"],
+    supports_backup_mssql_point_in_time=True,
+    supports_secret_references=True,
+    supports_tls_profiles=True,
+    refuses_merge_parquet_json_xlsx=True,
+)
+
+# Output extensions FastBCP 1.8.1+ never merges
+UNMERGED_EXTENSIONS = frozenset(["parquet", "json", "xlsx"])
+
 
 def check_version_compatibility(
     params: dict,
@@ -713,6 +746,16 @@ def check_version_compatibility(
             )
     if source_type == "backup_mssql" and source_type in capabilities.source_types:
         warnings.extend(_backup_mssql_log_warnings(source, capabilities, ver_str))
+        warnings.extend(_point_in_time_warnings(source, capabilities, ver_str))
+    elif source_type and source_type not in BACKUP_TYPES:
+        point = asof_point(source.get("query"))
+        if point:
+            warnings.append(
+                f"ASOF({point}) is read with the connection type backup_mssql only: with "
+                f"'{source_type}' FastBCP leaves it in the SQL sent to the database"
+            )
+    warnings.extend(_secret_warnings(source, source_type, capabilities, ver_str))
+    warnings.extend(_merge_warnings(params.get("output") or {}, capabilities, ver_str))
 
     # Enumerated values are case-insensitive since FastBCP 1.7; the MCP
     # normalizes them to the canonical spelling, so compare the same way here.
@@ -739,6 +782,80 @@ def check_version_compatibility(
         )
 
     return warnings
+
+
+def _point_in_time_warnings(source: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """backup_mssql at a point in time (1.8.1+)."""
+    connect_string = source.get("connect_string")
+    point = asof_point(source.get("query"))
+    restore_point = backup_driver_option_text(connect_string, "restore_point") or ""
+    if not capabilities.supports_backup_mssql_point_in_time:
+        if point:
+            return [
+                f"ASOF({point}) in the query (a table at a point in time) requires "
+                f"FastBCP 1.8.1.0+, but detected version is {ver_str}: the clause is not "
+                f"understood there"
+            ]
+        if restore_point.lower().startswith(("lsn:", "ts:")):
+            return [
+                f"adbc.arpemsbackup.restore_point={restore_point} (a point in time) "
+                f"requires FastBCP 1.8.1.0+, but detected version is {ver_str}"
+            ]
+        return []
+    files = backup_driver_option_text(connect_string, "file") or source.get("database")
+    # a pattern such as '*' applies the .trn files it matches
+    open_pattern = any(entry.endswith("*") for entry in backup_database_entries(files))
+    if point and not names_log_backups(files) and not open_pattern:
+        return [
+            f"ASOF({point}) replays the log up to that point: give the log backups (.trn) "
+            f"with the full backup, every one from it up to the point with no gap "
+            f"(e.g. 'erp_full.bak;erp_log_*.trn')"
+        ]
+    return []
+
+
+def _secret_warnings(source: dict, source_type: str, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """Secret references {secret:...}: FastBCP 1.8.1+; limit of the Oracle provider."""
+    if is_secret_reference(source.get("password")):
+        where = "password"
+    elif secret_references(source.get("connect_string")):
+        where = "connect_string"
+    else:
+        return []
+    if not capabilities.supports_secret_references:
+        return [
+            f"Secret reference in the source {where} requires FastBCP 1.8.1.0+, but "
+            f"detected version is {ver_str}, which takes '{{secret:...}}' literally as "
+            f"the value: write the password, or upgrade"
+        ]
+    if source_type == "oraodp":
+        return [
+            "oraodp: a secret holding both a single and a double quote cannot be written "
+            "in the Oracle provider's connection string; FastBCP stops and names the reference"
+        ]
+    return []
+
+
+def _merge_warnings(output: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """Outputs whose parallel files are never merged: --merge true stops the run."""
+    if not output.get("merge"):
+        return []
+    # FastBCP reads the format from the extension of --fileoutput, before .gz
+    name = str(output.get("file_output") or f"output.{output.get('format')}").strip().lower()
+    if name.endswith(".gz"):
+        return [
+            "merge=true with a .gz output stops FastBCP 0.32.2+ (exit code 1; the merged file "
+            "is invalid on older versions): set merge to false to keep one file per "
+            "parallel stream"
+        ]
+    extension = name.rpartition(".")[2]
+    if capabilities.refuses_merge_parquet_json_xlsx and extension in UNMERGED_EXTENSIONS:
+        return [
+            f"merge=true with a .{extension} output stops FastBCP 1.8.1+ (exit code 1, "
+            f"detected version is {ver_str}): set merge to false, which writes one file per "
+            f"parallel stream (a single file with method None)"
+        ]
+    return []
 
 
 def _canonical_method(method) -> Optional[str]:

@@ -2,11 +2,11 @@
 Version mappings and URL templates for arpe.io documentation sites.
 """
 
-FASTBCP_DOC_VERSIONS = ["0.28", "0.29", "0.30", "0.31", "0.32", "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
+FASTBCP_DOC_VERSIONS = ["0.28", "0.29", "0.30", "0.31", "0.32", "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"]
 FASTTRANSFER_DOC_VERSIONS = ["0.14", "0.15", "0.16", "0.17", "0.18", "1.0", "1.1", "1.2"]
-# The LakeXpress site publishes 0.3 (at /0.3/) and 0.6 (at /latest/) only; a
-# binary of another series falls back to the latest one.
-LAKEXPRESS_DOC_VERSIONS = ["0.3", "0.6"]
+# The LakeXpress site publishes 0.3 (at /0.3/) and 0.7 (at /latest/) only; a
+# binary of another series, 0.6 included, falls back to the latest one.
+LAKEXPRESS_DOC_VERSIONS = ["0.3", "0.7"]
 # MigratorXpress docs are versioned by minor release (0.6.x -> "0.6", 0.7.x ->
 # "0.7", 0.8.x -> "0.8"). The site has no page set per series for 0.7 and 0.8:
 # the pages at /latest/ describe both (--with_xid and the license file of 0.8
@@ -41,17 +41,18 @@ DOC_URLS = {
 }
 
 # Doc versions served under a different URL path. The current FastBCP and
-# FastTransfer releases are published at /latest/ only (/1.7/ returns
+# FastTransfer releases are published at /latest/ only (/1.8/ returns
 # 404; FastTransfer 0.18 moved to /0.18/ when 1.0 was published), and so are
-# MigratorXpress 0.7 and 0.8 (/0.7/ and /0.8/ return 404) and LakeXpress 0.6;
+# MigratorXpress 0.7 and 0.8 (/0.7/ and /0.8/ return 404) and LakeXpress 0.7;
 # move these aliases forward when a newer version becomes "latest".
 # FastTransfer 1.1 became "latest" on the docs site when 1.1.0 was released
 # (2026-11-24), and 1.0 moved to /1.0/. FastTransfer 1.2 became "latest" when
-# 1.2.0 was released (2026-12-14): 1.1 moved to /1.1/.
+# 1.2.0 was released (2026-12-14): 1.1 moved to /1.1/. FastBCP 1.8 became
+# "latest" with 1.8.1 (2026-12-14): 1.7 moved to /1.7/.
 DOC_URL_VERSION_ALIASES = {
-    "fastbcp": {"1.7": "latest"},
+    "fastbcp": {"1.8": "latest"},
     "fasttransfer": {"1.2": "latest"},
-    "lakexpress": {"0.6": "latest"},
+    "lakexpress": {"0.7": "latest"},
     "migratorxpress": {"0.7": "latest", "0.8": "latest"},
 }
 

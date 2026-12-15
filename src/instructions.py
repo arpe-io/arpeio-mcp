@@ -19,7 +19,7 @@ Choose the right tool based on what the user wants to accomplish:
 
 | Goal | Tool | Notes |
 |------|------|-------|
-| Export DB table/query to files (CSV, Parquet, JSON, etc.) | **FastBCP** | Outputs to local disk or cloud storage (S3, Azure, GCS, OneLake) |
+| Export DB table/query to files (CSV, Parquet, JSON, etc.) | **FastBCP** | Outputs to local disk or cloud storage (S3, Azure, GCS, OneLake); reads SQL Server / Oracle RMAN backup files; 1.8.1+ reads passwords from secret stores |
 | Transfer data from one database to another | **FastTransfer** | Direct DB-to-DB, no intermediate files; 1.1+ can create the target table and read SQL Server / Oracle RMAN backup files; 1.2+ reads passwords from secret stores |
 | Pipeline from DB to a cloud lakehouse as Parquet | **LakeXpress** | Targets: Snowflake, Databricks, Fabric, BigQuery, Redshift, MotherDuck, Glue, DuckLake |
 | Migrate schema + data across database platforms | **MigratorXpress** | Handles DDL translation, PK/FK/AK copy, and parallel data transfer |
@@ -48,7 +48,7 @@ source database and available key columns:
 | **NZDataSlice** | Netezza only; uses native data slicing | No |
 | **Timepartition** | FastBCP 0.30+, FastTransfer 0.18+; partitions by time column (FastTransfer key: tuple such as `(date_col,year,month)`) | Yes (datetime) |
 | **DBPartition** | FastBCP 1.3+, FastTransfer 0.18+; one chunk per native table partition (SQL Server, PostgreSQL, Oracle, MySQL, Teradata; FastBCP 1.7+ and FastTransfer 1.0+ also Db2 for LUW through `adbc_db2`); needs schema + table | No |
-| **Physical** | FastBCP 1.4+, FastTransfer 1.0+; physical row location, resolved to PhysLoc / Ctid / Rowid / NZDataSlice from the connection type (SQL Server, PostgreSQL, Oracle, Netezza only), and to Pages for the backup types `backup_mssql` / `backup_rman` (FastBCP 1.5+ / 1.6+, FastTransfer 1.1+); needs schema + table (not on Netezza in FastTransfer, where a query can also be added to filter the table) | No |
+| **Physical** | FastBCP 1.4+, FastTransfer 1.0+; physical row location, resolved to PhysLoc / Ctid / Rowid / NZDataSlice from the connection type (SQL Server, PostgreSQL, Oracle, Netezza only), and to Pages for the backup types `backup_mssql` / `backup_rman` (FastBCP 1.5+ / 1.6+, FastTransfer 1.1+); needs schema + table (not on Netezza in FastTransfer, where a query can also be added to filter the table; FastBCP backup types also take a query alone) | No |
 
 Default recommendations:
 - Numeric primary key exists → **Ntile**
@@ -79,6 +79,11 @@ downstream consumer expects one file.
 - **merge=false** (default): Faster, produces N files (one per parallel \
 thread). Better when the downstream system can import multiple files in \
 parallel (e.g. Spark, Snowflake COPY INTO, bulk loaders).
+
+Only csv, tsv, bson and binary outputs can be merged from FastBCP 1.8.1: \
+`merge=true` with a `.parquet`, `.json` or `.xlsx` output stops the run (exit 1). \
+Leave it false, and use method None to get a single file. A `.gz` output \
+cannot be merged either.
 
 ## Arpe ADBC drivers
 
@@ -126,9 +131,10 @@ striped, differential from 1.6.7, encrypted or TDE from 1.6.6) and \
 `**`). No login: `backup_mssql` takes the certificate's private key file in \
 `user` (and its password) for encrypted backups; `backup_rman` takes no \
 credentials. Parquet output only; parallel methods **None** and **Physical** \
-(resolved to Pages) only; give `schema` + `table`, or a `query` limited to \
+(resolved to Pages) only, both with `schema` + `table` or with a `query` limited to \
 `SELECT * | col1, col2, ... FROM [schema.]table` (`backup_rman`: \
-`[[container.]owner.]table`).
+`[[container.]owner.]table`). `backup_mssql` also reads a table at a point in \
+time (1.8.1+, see "FastBCP 1.8 notes").
 
 `backup_mssql` and the SQL Server transaction log (FastBCP 1.7.3 to 1.7.5):
 
@@ -160,6 +166,53 @@ FastBCP 1.7+ accepts connection types, parallel methods and the other \
 enumerated values in any case. Use the spellings listed in the tool schemas: \
 the MCP always emits the canonical spelling, which FastBCP < 1.7 requires.
 
+## FastBCP 1.8 notes
+
+1.8.1 is the first release of the 1.8 series. It adds no command-line option; \
+these are new values, environment variables and rules.
+
+- **Secret references** (1.8.1+): `{secret:<store>:<path>}` or \
+`{secret:<path>}` (default store `wincred` on Windows, `file` on Linux) as the \
+whole `password`, as the whole value of any key of `connect_string`, or as the \
+password of the user in a `uri=`. Stores: `env`, `wincred` (Windows only), \
+`keepass` (`Group/Sub/Title` or `uuid:<UUID>`), `file` \
+(`$CREDENTIALS_DIRECTORY`, else `/run/secrets`). Set the stores with the \
+`Secrets` section of the settings file or `FASTBCP_SECRETS_STORE`, \
+`FASTBCP_SECRETS_KEEPASS_FILE`, `FASTBCP_SECRETS_KEEPASS_KEY`, \
+`FASTBCP_SECRETS_KEEPASS_PASSWORD` and `FASTBCP_SECRETS_FILE_DIR`. FastBCP \
+reads the secret before it connects (exit 1 when it cannot) and logs only its \
+name. A reference in `password` with a `connect_string` is refused. Cloud \
+storage credentials do not take references. Prefer a reference to a plain \
+password when the user has a secret store.
+- **Point in time** (`backup_mssql`, 1.8.1+): end the query with \
+`ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])` (local time of the SQL Server) or \
+`ASOF(lsn:<lsn>)`, and give the full backup with every log backup up to the \
+point, with no gap: `SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)`. \
+Without touching the query: `FASTBCP_BACKUP_RESTORE_POINT=ts:...` or \
+`lsn:...` (1.8.1+ also `set:<id>` and `asof:<time>`, besides `latest` and \
+`full`). Needs the FULL recovery model; not for the log of a TDE database, \
+In-Memory OLTP tables or `backup_rman`. Refused with \
+`adbc.arpemsbackup.restore_point` or `restore_log=false` in `connect_string`, \
+and with `FASTBCP_APPLY_SOURCEDB_LOGS=false`.
+- **TLS profiles** (`adbc_*`, 1.8.1+): `FASTBCP_SOURCE_STRICT_SECURITY` = \
+`default`, `pqc`, `cnsa2` or `cnsa1`. A `tls_profile` in `connect_string` \
+wins; when neither is set, `ARPEIO_ADBC_TLS_PROFILE` applies. With `pqc` or \
+`cnsa2`, `adbc_mssql` uses strict encryption (TDS 8.0) with a verified \
+certificate. On the other connection types the variable is ignored with a \
+warning.
+- **DataDriven folders** (1.8.1+): in the `<column>=<value>` folder names, \
+characters such as `/ \\ : * ? " < > | = % #` and a trailing dot or space are \
+percent-encoded (they could break the path before). Two values that would \
+share a folder stop the run before the export.
+- **YAML config** (`config_file`, 1.8.1+): an unknown or misplaced key stops \
+the run with a suggestion.
+- **GeoParquet**: `FASTBCP_GEOPARQUET_VERSION` = `1.1` (default) or `2.0`, \
+`adbc_*` exports only.
+- **Bundled drivers in 1.8.1**: ArpeMSSQL 0.8.10, ArpePGSQL 0.6.0, ArpeOracle \
+0.5.4, ArpeNetezza 0.4.0, ArpeTeradata 0.4.4, ArpeDb2 0.4.9, ArpeMSBackup \
+0.10.1, ArpeOraBackup 0.4.1. ArpePGSQL 0.6.0 refuses an unknown connection \
+option; ArpeNetezza 0.4.0 checks the host name with `verify-full`.
+
 ## LakeXpress 0.4.0+ notes
 
 - The metadata-database subcommand was renamed from `logdb` to `lxdb` (e.g. \
@@ -182,9 +235,10 @@ reads it from `LAKEXPRESS_LICENSE`, `--license` (text), `--license_file` (path),
 `~/.lakexpress/license.lic`, `%APPDATA%\\LakeXpress\\license.lic` or \
 `./license.lic`. Pass a path with `license_file`, not `license`. The same file \
 licenses the FastBCP bundled in `engine/` (1.6.8 in LakeXpress 0.6.5 to 0.6.11, \
-1.7.1 from 0.6.12).
+1.7.1 in 0.6.12 to 0.7.0, 1.8.1 from 0.7.1).
 - **Exit codes** (0.6.2+): 40 some tables failed (resume), 41 every table \
-failed, 44 no table matched, 45 no run to resume or publish, 46 publishing \
+failed, 44 no table matched, 45 no run to publish (and, from 0.7.0, no run to \
+resume: it was 1), 46 publishing \
 failed, 47 export and publishing both had failures, 34 FastBCP older than 1.4.0. \
 From 0.6.8, 43 when the export job of a table cannot be created. Before 0.6.9, \
 a run of more than 100 tables with `n_jobs` above 1 exports every table but \
@@ -280,6 +334,53 @@ was exported but not published is read again from the source. With \
 `sync[export]` then `sync[publish]`, two exports with no publish in between \
 overlap: publish the latest run, as `sync[publish]` does by default. \
 Use 0.6.8+ for incremental `append`, `upsert` or `delete_insert` into Snowflake.
+
+## LakeXpress 0.7 notes
+
+0.7.1 is not released yet: the latest release is 0.7.0. Points marked 0.7.1+ \
+need a build of that version.
+
+- **Per-table publish on Snowflake** (0.7.0+): `sync` publishes each table as \
+soon as its export completes, and moves its watermark right after. \
+`publish_n_jobs` on `config_create` (1 to 256, default `n_jobs`) sets how many \
+tables are published at the same time. `sync[export]`, `sync[publish]`, `run` \
+and the other targets keep the two steps.
+- **Row groups** (0.7.0+): `parquet_row_group_size` on `config_create` (1 to \
+100000000 rows), saved with the sync. Without it an exported `FASTBCP_RGSIZE` \
+applies, or else the FastBCP default. On a LakeXpress database created before \
+0.7.0 the first use of either option fails and prints the `ALTER TABLE` \
+statement to run; everything else works without it.
+- **Resume after a crash** (0.7.0+): a run whose process was killed stays \
+marked running, and `sync`, with or without `resume`, exits 1 and prints the \
+command to take it over. That is `resume` with `force` on `sync`: use it only \
+once the user confirms that no other process is running the sync. The \
+unfinished exports run again, and tables already published are left out. \
+`force` without `resume` exits 10. `resume` with nothing to resume or an \
+unknown `run_id` exits 45 (1 before). Do not run `cleanup` on a run to resume: \
+it deletes its exports.
+- **Exit codes of `sync` with a publish target** (0.7.0+): with 40 (some \
+tables failed) the exported tables of the run are published and their \
+watermarks move; `resume` finishes the others. It is 47 when a publish failed \
+too. On Snowflake, 46 also means that the publish could not be set up: the \
+tables are exported, none is published.
+- **Incremental tables on Redshift, Databricks and Fabric Warehouse** (0.7.0+): \
+each run adds its rows. Before 0.7.0 the table held only the rows of its last \
+run, so do not publish incremental tables there with an older version. A \
+Databricks external table still shows the last run only. A Redshift external \
+table reads the whole folder of the table: after a watermark reset, delete the \
+folders of the earlier baseline, or the publish is refused.
+- **Oracle `ORA_ROWSCN`** (0.7.1+): the upper bound of an incremental table on \
+`ORA_ROWSCN` is the current SCN, read once per run, instead of \
+`MAX(ORA_ROWSCN)`, which scans the table. The source user needs `SELECT` on \
+`SYS.V_$DATABASE` (or `SELECT_CATALOG_ROLE`) or `EXECUTE` on \
+`SYS.DBMS_FLASHBACK`; without either the run logs a WARNING and keeps the \
+scan. The watermark moves on every run. Without `ROWDEPENDENCIES` on the table, \
+`ORA_ROWSCN` is kept per block and unchanged rows come again: use `upsert` or \
+`delete_insert`, not `append`.
+- **Bundled FastBCP 1.8.1** (0.7.1+; 1.7.1 in 0.7.0): no option of LakeXpress \
+changes. LakeXpress always passes `--merge false`, so the new merge rule does \
+not concern it. The folders of a table set to `DataDriven` can get \
+percent-encoded names.
 
 ## MigratorXpress 0.8 and FastTransfer 0.18.2 notes
 

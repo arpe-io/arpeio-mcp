@@ -90,7 +90,8 @@ async def test_preview_backup_auto_suggests_physical():
 
 
 @pytest.mark.asyncio
-async def test_preview_backup_query_not_auto_physical():
+async def test_preview_backup_query_auto_physical():
+    """The driver slices the table a backup query names: Physical takes a query there."""
     _, handler = _handler()
     _content, structured = await handler("fastbcp_preview_export", {
         "source": {"type": "backup_rman", "server": "D:\\Backups\\RMAN", "database": "full_*;ctl_*",
@@ -98,8 +99,8 @@ async def test_preview_backup_query_not_auto_physical():
         "output": {"format": "parquet", "directory": "D:\\export"},
     })
     assert structured["status"] == "ok", structured
-    assert "auto_parallelism" not in structured
-    assert structured["command"][structured["command"].index("--parallelmethod") + 1] == "None"
+    assert structured["auto_parallelism"] == "Physical"
+    assert structured["command"][structured["command"].index("--parallelmethod") + 1] == "Physical"
 
 
 @pytest.mark.asyncio

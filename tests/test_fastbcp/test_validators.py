@@ -1027,11 +1027,13 @@ class TestBackupSources:
             _export(source, fmt=fmt)
 
     @pytest.mark.parametrize("source", [MSSQL, RMAN])
-    def test_physical_needs_schema_and_table(self, source):
+    def test_physical_takes_a_query(self, source):
+        """FastBCP asks for schema and table with Ctid, Rowid and Physloc, not with
+        the Pages strategy of the backup types: the driver slices the table."""
         query_source = {**source, "query": "SELECT * FROM t"}
         del query_source["table"], query_source["schema"]
-        with pytest.raises(ValidationError, match="schema"):
-            _export(query_source, options={"method": "Physical"})
+        request = _export(query_source, options={"method": "Physical", "degree": 4})
+        assert request.options.method == ParallelismMethod.PHYSICAL
 
     @pytest.mark.parametrize("source", [MSSQL, RMAN])
     def test_trusted_auth_not_rejected(self, source):

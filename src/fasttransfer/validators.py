@@ -10,6 +10,13 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from src.base.backup_asof import asof_point, extract_asof  # noqa: F401
+from src.base.secret_references import (  # noqa: F401
+    is_secret_reference,
+    secret_references,
+    secret_store,
+)
+
 
 # Bounds of --degree in the FastTransfer parser (BoundedValueArgument, inclusive).
 DEGREE_MIN = -32
@@ -143,40 +150,9 @@ BACKUP_QUERY_FORMS = {
     ),
 }
 
-# --------------------------------------------------------------------------- #
-# Secret references (FastTransfer 1.2+): {secret:<store>:<path>} or
-# {secret:<path>} (default store: wincred on Windows, file on Linux), as the
-# whole value of --sourcepassword / --targetpassword, as the whole value of any
-# key of a connection string, or as the password of the user in a uri=.
-# --------------------------------------------------------------------------- #
-
-SECRET_PREFIX = "{secret:"
-SECRET_STORES = ("env", "wincred", "keepass", "file")
-_SECRET_IN_TEXT = re.compile(r"\{secret:[^{}]*\}")
 # Oracle native providers: a secret holding both ' and " cannot be written in
 # their connection string (FastTransfer stops and names the reference).
 ORACLE_NATIVE_TYPES = frozenset(["oraodp", "orabulk", "oradirect"])
-
-
-def is_secret_reference(value: Optional[str]) -> bool:
-    """Whether a password option holds a secret reference (FastTransfer reads a
-    value starting with ``{secret:`` as one)."""
-    return isinstance(value, str) and value.startswith(SECRET_PREFIX)
-
-
-def secret_references(text: Optional[str]) -> list:
-    """The secret references written in a connection string (or any value)."""
-    if not isinstance(text, str):
-        return []
-    return _SECRET_IN_TEXT.findall(text)
-
-
-def secret_store(reference: str) -> Optional[str]:
-    """The store a reference names (``env``, ``wincred``, ``keepass``, ``file``),
-    or None when it uses the default store."""
-    body = reference[len(SECRET_PREFIX):].rstrip("}")
-    store, sep, _ = body.partition(":")
-    return store.lower() if sep and store.lower() in SECRET_STORES else None
 
 
 # --------------------------------------------------------------------------- #
@@ -217,101 +193,6 @@ def backup_log_backups_given(source: dict) -> bool:
     connect_string = source.get("connect_string")
     files = backup_driver_option(connect_string, "file") if connect_string else source.get("database")
     return names_log_backups(files)
-
-
-# --------------------------------------------------------------------------- #
-# ASOF(...): a backup_mssql table at a point in time (FastTransfer 1.1.6+)
-# --------------------------------------------------------------------------- #
-
-# ASOF( ... ) after a name, as FastTransfer looks for it in the live SQL.
-_ASOF_CLAUSE = re.compile(
-    r"(?<=[\w\]\"`])\s+(?P<clause>ASOF\s*\(\s*(?P<body>[^)]*?)\s*\))",
-    re.IGNORECASE,
-)
-# The body: lsn: or ts:, the value bare or between single quotes.
-_ASOF_BODIES = (
-    re.compile(r"^'\s*(?P<kind>lsn|ts)\s*:\s*(?P<value>[^'\s]+)\s*'$", re.IGNORECASE),
-    re.compile(r"^(?P<kind>lsn|ts)\s*:\s*'(?P<value>[^'\s]+)'$", re.IGNORECASE),
-    re.compile(r"^(?P<kind>lsn|ts)\s*:\s*(?P<value>[^'\s]+)$", re.IGNORECASE),
-)
-ASOF_FORMS = "ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) or ASOF(lsn:<lsn>)"
-
-
-def _live_sql(sql: str) -> str:
-    """The query with comments, string literals and quoted names blanked out,
-    every character in its place (their delimiters kept)."""
-    s = list(sql)
-    n, i = len(s), 0
-    while i < n:
-        c = s[i]
-        if c == "-" and i + 1 < n and s[i + 1] == "-":
-            while i < n and s[i] != "\n":
-                s[i] = " "
-                i += 1
-        elif c == "/" and i + 1 < n and s[i + 1] == "*":
-            depth = 0
-            while i < n:
-                if s[i] == "/" and i + 1 < n and s[i + 1] == "*":
-                    depth += 1
-                    s[i] = s[i + 1] = " "
-                    i += 2
-                elif s[i] == "*" and i + 1 < n and s[i + 1] == "/":
-                    s[i] = s[i + 1] = " "
-                    i += 2
-                    depth -= 1
-                    if depth == 0:
-                        break
-                else:
-                    s[i] = " "
-                    i += 1
-        elif c in ("'", '"', "["):
-            close = "]" if c == "[" else c
-            i += 1
-            while i < n:
-                if s[i] == close and not (i + 1 < n and s[i + 1] == close):
-                    break
-                if s[i] == close:
-                    s[i] = " "
-                    i += 1
-                s[i] = " "
-                i += 1
-            i += 1
-        else:
-            i += 1
-    return "".join(s)
-
-
-def extract_asof(sql: Optional[str]) -> tuple:
-    """The query without its ASOF(...) clause and the point it names
-    (``lsn:...`` / ``ts:...``), or (sql, None) when it has none.
-
-    Raises ValueError for a clause that names no point, or for several clauses.
-    """
-    if not isinstance(sql, str):
-        return sql, None
-    matches = list(_ASOF_CLAUSE.finditer(_live_sql(sql)))
-    if not matches:
-        return sql, None
-    if len(matches) > 1:
-        raise ValueError(
-            "ASOF(...) is given more than once in the query: a read is of one table at one point"
-        )
-    match = matches[0]
-    body = sql[match.start("body"):match.end("body")]
-    for pattern in _ASOF_BODIES:
-        parsed = pattern.match(body)
-        if parsed:
-            point = f"{parsed.group('kind').lower()}:{parsed.group('value')}"
-            return sql[: match.start("clause")] + sql[match.end("clause"):], point
-    raise ValueError(f"ASOF takes lsn:<lsn> or ts:<YYYY-MM-DDTHH:MM:SS[.fff]>, not '{body}'")
-
-
-def asof_point(sql: Optional[str]) -> Optional[str]:
-    """The point of an ASOF(...) clause of the query, or None (also when the clause is malformed)."""
-    try:
-        return extract_asof(sql)[1]
-    except ValueError:
-        return None
 
 
 # Connection types whose --sourceserver / --targetserver names a SQL Server

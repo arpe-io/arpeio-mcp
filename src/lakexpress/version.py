@@ -57,6 +57,23 @@ class VersionCapabilities:
     # LakeXpress stored what FastBCP prints ("Physical (Ctid)"), so a job set
     # to Physical in --fastbcp_table_config could fail when run again.
     supports_physical_in_table_config: bool = False
+    # 0.7.0+: config create --publish_n_jobs 1..256 (tables published at once by
+    # the per-table publish of sync on Snowflake).
+    supports_publish_n_jobs: bool = False
+    # 0.7.0+: config create --parquet_row_group_size 1..100000000.
+    supports_parquet_row_group_size: bool = False
+    # 0.7.0+: sync --resume --force takes over a run left "running" by a
+    # process that is gone.
+    supports_resume_force: bool = False
+    # 0.7.0+: sync publishes each table as soon as its export completes
+    # (Snowflake only).
+    publishes_per_table: bool = False
+    # 0.7.0+: an incremental table on Redshift, Databricks (managed) or Fabric
+    # Warehouse gets every increment; before, it held the rows of its last run.
+    keeps_every_increment: bool = False
+    # 0.7.1+: the upper bound of an Oracle ORA_ROWSCN incremental table is the
+    # current SCN instead of MAX(ORA_ROWSCN), a full scan.
+    supports_oracle_scn_bound: bool = False
 
 
 # Static version registry: version string -> capabilities
@@ -1192,6 +1209,31 @@ VERSION_REGISTRY["0.6.16"] = replace(
     supports_fastbcp_debug_log=True,
 )
 
+# 0.7.0: --publish_n_jobs, --parquet_row_group_size, sync --resume --force;
+# per-table publish on Snowflake; increments added to the Redshift, Databricks
+# and Fabric Warehouse tables. FastBCP 1.7.1 still bundled.
+VERSION_REGISTRY["0.7.0"] = replace(
+    VERSION_REGISTRY["0.6.16"],
+    supports_publish_n_jobs=True,
+    supports_parquet_row_group_size=True,
+    supports_resume_force=True,
+    publishes_per_table=True,
+    keeps_every_increment=True,
+)
+
+# 0.7.1: FastBCP 1.8.1 bundled (was 1.7.1); ORA_ROWSCN bound from the current
+# SCN; no CLI surface change.
+VERSION_REGISTRY["0.7.1"] = replace(
+    VERSION_REGISTRY["0.7.0"], supports_oracle_scn_bound=True
+)
+
+# Publish targets whose incremental tables lost the earlier increments before 0.7.0
+_LAST_RUN_ONLY_TARGETS = {
+    "redshift": "Redshift",
+    "databricks": "Databricks",
+    "fabric": "Fabric Warehouse",
+}
+
 # Methods of --fastbcp_table_config that write one folder per partition
 _PARTITIONED_METHODS = ("datadriven", "timepartition")
 
@@ -1279,6 +1321,44 @@ def check_version_compatibility(
                 f"--unbounded_number_type requires LakeXpress 0.6.5+, "
                 f"but detected version is {ver_str}"
             )
+
+    # Options of LakeXpress 0.7.0+
+    for wanted, option, supported in (
+        (
+            command == "config_create" and params.get("publish_n_jobs") is not None,
+            "--publish_n_jobs",
+            capabilities.supports_publish_n_jobs,
+        ),
+        (
+            command == "config_create"
+            and params.get("parquet_row_group_size") is not None,
+            "--parquet_row_group_size",
+            capabilities.supports_parquet_row_group_size,
+        ),
+        (
+            command == "sync" and params.get("force"),
+            "--force (with --resume)",
+            capabilities.supports_resume_force,
+        ),
+    ):
+        if wanted and not supported:
+            ver_str = str(detected_version) if detected_version else "unknown"
+            warnings.append(
+                f"{option} requires LakeXpress 0.7.0+, "
+                f"but detected version is {ver_str}"
+            )
+
+    # Incremental tables on Redshift, Databricks and Fabric Warehouse before 0.7.0
+    if command == "workflow" and not capabilities.keeps_every_increment:
+        target = str(params.get("publish_target", "")).lower()
+        for target_id, label in _LAST_RUN_ONLY_TARGETS.items():
+            if target_id in target and target_id in capabilities.publish_targets:
+                ver_str = str(detected_version) if detected_version else "unknown"
+                warnings.append(
+                    f"{label}: before LakeXpress 0.7.0 (detected version is "
+                    f"{ver_str}) an incremental table holds only the rows of its "
+                    f"last run. Upgrade before publishing incremental tables there"
+                )
 
     # Lz4Raw compression requires LakeXpress 0.6.16+
     if (

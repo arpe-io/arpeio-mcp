@@ -156,7 +156,7 @@ def _lakexpress_06_notes():
 @pytest.mark.parametrize(
     "fragment",
     [
-        "1.7.1 from 0.6.12",
+        "1.7.1 in 0.6.12 to 0.7.0",
         "48 when every export succeeded but the CDM metadata",
         "use 0.6.15+ for these methods",
         '"ds_type": "db2"',

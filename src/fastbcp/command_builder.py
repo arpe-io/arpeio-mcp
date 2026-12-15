@@ -9,6 +9,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from src.base.command_builder import BaseCommandBuilder, ArpeToolError
+from src.base.secret_references import is_secret_reference
 from src.base.version_detector import BaseVersionDetector
 
 from .validators import (
@@ -39,9 +40,24 @@ class CommandBuilder(BaseCommandBuilder):
     SENSITIVE_FLAGS = {
         "--sourcepassword",
         "-x",
+        "-X",  # the short name of --sourcepassword
         "--sourceconnectstring",
         "-g",
     }
+
+    # Password options whose value can be a secret reference (FastBCP 1.8.1+)
+    PASSWORD_FLAGS = {"--sourcepassword", "-x", "-X"}
+
+    def mask_password(self, command: List[str]) -> List[str]:
+        """Mask the password and the connection string, except a password given as a
+        secret reference ({secret:...}): it names the secret, not its value.
+        Connection strings stay masked whole, as they can hold a plain password
+        next to a reference."""
+        masked = super().mask_password(command)
+        for i in range(1, len(command)):
+            if command[i - 1] in self.PASSWORD_FLAGS and is_secret_reference(command[i]):
+                masked[i] = command[i]
+        return masked
 
     def _create_version_detector(self) -> BaseVersionDetector:
         """Create a FastBCP version detector."""
@@ -69,6 +85,10 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_backup_mssql_changes": caps.supports_backup_mssql_changes,
             "supports_backup_mssql_restore_log": caps.supports_backup_mssql_restore_log,
             "supports_backup_mssql_log_backups": caps.supports_backup_mssql_log_backups,
+            "supports_backup_mssql_point_in_time": caps.supports_backup_mssql_point_in_time,
+            "supports_secret_references": caps.supports_secret_references,
+            "supports_tls_profiles": caps.supports_tls_profiles,
+            "refuses_merge_parquet_json_xlsx": caps.refuses_merge_parquet_json_xlsx,
         }
 
     def build_command(
@@ -209,9 +229,10 @@ class CommandBuilder(BaseCommandBuilder):
         if output.timestamped:
             params.append("--timestamped")
 
-        # Merge
+        # Merge: an option with a value (true / false), not a switch. Without one
+        # FastBCP stops: "Value argument M(merge) must be followed by a value".
         if output.merge:
-            params.append("--merge")
+            params.extend(["--merge", "true"])
 
         return params
 
@@ -415,7 +436,7 @@ def suggest_parallelism_method(
             "explanation": (
                 "Backup source detected: only None and Physical are available. Physical "
                 "resolves to Pages, each thread reading its own slice of the table's "
-                "pages (or rowgroups, or blocks); it needs schema and table, no key column."
+                "pages (or rowgroups, or blocks); with schema and table or with a query, no key column."
             ),
         }
 

@@ -635,6 +635,25 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                                 "type": "integer",
                                 "description": "Number of concurrent table exports",
                             },
+                            "publish_n_jobs": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 256,
+                                "description": (
+                                    "Number of tables published at the same time (LakeXpress 0.7.0+, default: n_jobs). "
+                                    "Used only by the per-table publish of sync on Snowflake, one Snowflake connection per job; "
+                                    "no effect on the other targets, sync[publish] and run"
+                                ),
+                            },
+                            "parquet_row_group_size": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 100000000,
+                                "description": (
+                                    "Rows per Parquet row group (LakeXpress 0.7.0+), saved with the sync. "
+                                    "Without it, the FASTBCP_RGSIZE environment variable applies when exported, else the FastBCP default"
+                                ),
+                            },
                             "compression_type": {
                                 "type": "string",
                                 "enum": [e.value for e in CompressionType],
@@ -842,7 +861,16 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "resume": {
                                 "type": "boolean",
                                 "default": False,
-                                "description": "Resume an incomplete or failed run",
+                                "description": "Resume an incomplete or failed run: the latest one, or run_id. Exits 45 when there is nothing to resume (0.7.0+)",
+                            },
+                            "force": {
+                                "type": "boolean",
+                                "default": False,
+                                "description": (
+                                    "Only with resume (LakeXpress 0.7.0+): take over a run still marked running because its process "
+                                    "crashed or was killed. Its unfinished exports run again. Never use it while another process "
+                                    "is running this run: ask the user first"
+                                ),
                             },
                             "run_id": {
                                 "type": "string",
@@ -1665,6 +1693,12 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
             f"- FastBCP Debug Log with --log_level DEBUG: {'Yes' if caps['supports_fastbcp_debug_log'] else 'No'}",
             f"- DataDriven / Timepartition Exports Broken (0.6.11-0.6.14): {'Yes' if caps['partitioned_export_broken'] else 'No'}",
             f"- Physical in fastbcp_table_config: {'Yes' if caps['supports_physical_in_table_config'] else 'No'}",
+            f"- Publish Jobs (--publish_n_jobs): {'Yes' if caps['supports_publish_n_jobs'] else 'No'}",
+            f"- Parquet Row Group Size (--parquet_row_group_size): {'Yes' if caps['supports_parquet_row_group_size'] else 'No'}",
+            f"- Resume --force: {'Yes' if caps['supports_resume_force'] else 'No'}",
+            f"- Per-table Publish of sync (Snowflake): {'Yes' if caps['publishes_per_table'] else 'No'}",
+            f"- Every Increment Kept on Redshift / Databricks / Fabric Warehouse: {'Yes' if caps['keeps_every_increment'] else 'No'}",
+            f"- Oracle ORA_ROWSCN Bound from the Current SCN: {'Yes' if caps['supports_oracle_scn_bound'] else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1757,6 +1791,16 @@ def _build_command_explanation(request: LakeXpressRequest) -> str:
                 parts.append(f"Publish to: {p.publish_target}")
             if p.n_jobs and p.n_jobs > 1:
                 parts.append(f"Concurrent table exports: {p.n_jobs}")
+            if p.publish_n_jobs is not None:
+                parts.append(
+                    f"Tables published at the same time: {p.publish_n_jobs} (used by "
+                    "sync on Snowflake only, LakeXpress 0.7.0+)"
+                )
+            if p.parquet_row_group_size is not None:
+                parts.append(
+                    f"Parquet row groups of {p.parquet_row_group_size} rows "
+                    "(LakeXpress 0.7.0+)"
+                )
             if p.fastbcp_p is not None:
                 if p.fastbcp_p == 0:
                     degree = "every core of the machine (LakeXpress 0.6.16+)"
@@ -1814,6 +1858,11 @@ def _build_command_explanation(request: LakeXpressRequest) -> str:
                 parts.append(f"Sync ID: {request.sync.sync_id}")
             if request.sync.resume:
                 parts.append("Resuming an incomplete run")
+            if request.sync.force:
+                parts.append(
+                    "Take over the run even if it is still marked running (LakeXpress "
+                    "0.7.0+): check first that no other process is running it"
+                )
 
     elif cmd == CommandType.SYNC_EXPORT:
         parts.append("Execute export phase only")

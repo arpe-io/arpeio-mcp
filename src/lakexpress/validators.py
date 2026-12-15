@@ -260,6 +260,24 @@ class ConfigCreateParams(GlobalOptions):
     n_jobs: Optional[int] = Field(
         None, description="Number of concurrent table exports"
     )
+    publish_n_jobs: Optional[int] = Field(
+        None,
+        ge=1,
+        le=256,
+        description=(
+            "Number of tables published at the same time, 1 to 256 (default: "
+            "n_jobs). Used by sync on Snowflake only (LakeXpress 0.7.0+)"
+        ),
+    )
+    parquet_row_group_size: Optional[int] = Field(
+        None,
+        ge=1,
+        le=100_000_000,
+        description=(
+            "Rows per Parquet row group, 1 to 100000000 (LakeXpress 0.7.0+). "
+            "Default: FASTBCP_RGSIZE when it is exported, else the FastBCP default"
+        ),
+    )
     compression_type: Optional[CompressionType] = Field(
         None, description="Parquet compression type"
     )
@@ -383,6 +401,13 @@ class SyncParams(BaseModel):
 
     sync_id: Optional[str] = Field(None, description="The sync_id to execute")
     resume: bool = Field(False, description="Resume an incomplete run")
+    force: bool = Field(
+        False,
+        description=(
+            "With resume: take over a run left 'running' by a process that is "
+            "gone (LakeXpress 0.7.0+)"
+        ),
+    )
     run_id: Optional[str] = Field(
         None, description="Specific run_id to resume or continue"
     )
@@ -415,6 +440,13 @@ class SyncParams(BaseModel):
     env_name: Optional[str] = Field(
         None, description="Environment name for configuration isolation (0.3.0+)"
     )
+
+    @model_validator(mode="after")
+    def validate_force(self):
+        """LakeXpress exits 10 on --force without --resume."""
+        if self.force and not self.resume:
+            raise ValueError("force is only valid with resume (sync --resume --force)")
+        return self
 
 
 class SyncExportParams(BaseModel):

@@ -224,7 +224,7 @@ Read-only advisory tools were consolidated into one `*_info` tool per product (w
 
 ### FastBCP (3 tools)
 - `fastbcp_info` — Read-only advisory: `action="formats" | "parallelism" | "workflow" | "version"`
-- `fastbcp_preview_export` — Validate parameters and render the command (auto-suggests parallelism when `method` is omitted). Supports FastBCP up to 1.7.5, SQL Server log backups included: `.trn` files in the `backup_mssql` `database`, and the changes of a table (`adbc.arpemsbackup.read_mode`)
+- `fastbcp_preview_export` — Validate parameters and render the command (auto-suggests parallelism when `method` is omitted). Supports FastBCP up to 1.8.1: SQL Server log backups (`.trn` files in the `backup_mssql` `database`), the changes of a table (`adbc.arpemsbackup.read_mode`), a table at a point in time (`ASOF(...)`), and secret references (`{secret:<store>:<path>}`) in place of passwords
 - `fastbcp_execute_export` — Run the export
 
 ### FastTransfer (3 tools)
@@ -234,7 +234,7 @@ Read-only advisory tools were consolidated into one `*_info` tool per product (w
 
 ### LakeXpress (3 tools)
 - `lakexpress_info` — Read-only advisory: `action="capabilities" | "workflow" | "version"`
-- `lakexpress_preview_command` — Build any LakeXpress command (`lxdb_*`, `config_*`, `sync`, `sync[export]`, `sync[publish]`, `run`, `status`, `cleanup`). On v0.4.0+ binaries, warns when `-a` / `--lxdb_auth_id` / `--sync_id` are missing on sync-family calls. Supports LakeXpress up to 0.6.16 (`unbounded_number_type`, `license_file`; Db2 for LUW and Netezza sources, `Lz4Raw` compression, `fastbcp_p` 0 and negative degrees)
+- `lakexpress_preview_command` — Build any LakeXpress command (`lxdb_*`, `config_*`, `sync`, `sync[export]`, `sync[publish]`, `run`, `status`, `cleanup`). On v0.4.0+ binaries, warns when `-a` / `--lxdb_auth_id` / `--sync_id` are missing on sync-family calls. Supports LakeXpress up to 0.7.1 (`unbounded_number_type`, `license_file`; Db2 for LUW and Netezza sources, `Lz4Raw` compression, `fastbcp_p` 0 and negative degrees; `publish_n_jobs`, `parquet_row_group_size` and `sync` `resume` with `force` from 0.7.0)
 - `lakexpress_execute_command` — Run the command
 
 ### MigratorXpress (4 tools)
