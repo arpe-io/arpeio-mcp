@@ -29,6 +29,8 @@ from .validators import (
     backup_driver_option,
     names_log_backups,
 )
+from src.base.backup_asof import asof_point
+from src.base.secret_references import is_secret_reference, secret_references, secret_store
 from src.base.error_patterns import diagnose_cli_error
 from src.base.command_line import command_input_schema, join_command, parse_command
 from src.base.structured import make_output_schema, respond
@@ -109,11 +111,24 @@ def _build_export_explanation(request: ExportRequest) -> str:
                 f"the connection string (adbc.arpemsbackup.path / file)"
             )
         else:
-            parts.append(
-                f"Read {what} from {request.source.type} backup files "
-                f"'{request.source.database}' in {request.source.server or '(no directory)'}"
+            where = (
+                f"'{request.source.database}' in {request.source.server}"
+                if request.source.server
+                else "named in the connection string (adbc.arpemsbackup.path / file)"
             )
-            if request.source.type == "backup_mssql" and names_log_backups(request.source.database):
+            parts.append(
+                f"Read {what} from {request.source.type} backup files {where}"
+            )
+            point = (
+                asof_point(request.source.query)
+                if request.source.type == "backup_mssql" else None
+            )
+            if point:
+                parts.append(
+                    f"The table is read as it was at {point} (ASOF, FastBCP 1.8.1+): the log "
+                    f"applied up to that point, the transactions still open there left out"
+                )
+            elif request.source.type == "backup_mssql" and names_log_backups(request.source.database):
                 parts.append(
                     "Apply the log backups (.trn): the table as it is at the end of the "
                     "last one (FastBCP 1.7.5+)"
@@ -163,6 +178,14 @@ def _build_export_explanation(request: ExportRequest) -> str:
     return "\n".join(f"{i+1}. {part}" for i, part in enumerate(parts))
 
 
+def _secret_references_of(source: Dict[str, Any]) -> list[str]:
+    """The secret references of the source password and connection string."""
+    references = secret_references(source.get("connect_string"))
+    if is_secret_reference(source.get("password")):
+        references.insert(0, source["password"])
+    return list(dict.fromkeys(references))
+
+
 def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, Any]:
     """Create FastBCP MCP tools and their handler function.
 
@@ -206,7 +229,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             "type": {
                                 "type": "string",
                                 "enum": [e.value for e in SourceConnectionType],
-                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). ADBC types 'adbc_mssql' (1.0+), 'adbc_pgsql' (1.1+), 'adbc_oracle' (1.2+), 'adbc_netezza' (1.3+), 'adbc_teradata' (1.4+) and 'adbc_db2' (1.7+, IBM Db2, no IBM client needed) read through the Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2) and write parquet output only. 'backup_mssql' (1.5+, SQL Server backup files: full, differential, encrypted; log backups .trn applied from 1.7.5) and 'backup_rman' (1.6+, Oracle RMAN backup sets: full, incremental from 1.6.8) read backups without restoring them: parquet only, method None or Physical.",
+                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). ADBC types 'adbc_mssql' (1.0+), 'adbc_pgsql' (1.1+), 'adbc_oracle' (1.2+), 'adbc_netezza' (1.3+), 'adbc_teradata' (1.4+) and 'adbc_db2' (1.7+, IBM Db2, no IBM client needed) read through the Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2) and write parquet output only. 'backup_mssql' (1.5+, SQL Server backup files: full, differential, encrypted; log backups .trn applied from 1.7.5; a table at a point in time from 1.8.1) and 'backup_rman' (1.6+, Oracle RMAN backup sets: full, incremental from 1.6.8) read backups without restoring them: parquet only, method None or Physical.",
                             },
                             "server": {
                                 "type": "string",
@@ -226,10 +249,10 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             },
                             "query": {
                                 "type": "string",
-                                "description": "SQL query (alternative to table). backup_mssql: only 'SELECT * | col1, col2, ... FROM [schema.]table'; backup_rman: only 'SELECT * | col1, col2, ... FROM [[container.]owner.]table'.",
+                                "description": "SQL query (alternative to table). backup_mssql: only 'SELECT * | col1, col2, ... FROM [schema.]table', and from FastBCP 1.8.1 a point in time at the end: 'ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])' (local time of the SQL Server) or 'ASOF(lsn:<lsn>)', e.g. 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)', with every log backup up to the point in database; backup_rman: only 'SELECT * | col1, col2, ... FROM [[container.]owner.]table'.",
                             },
                             "user": {"type": "string", "description": "Username. backup_mssql (FastBCP 1.6.6+): the private key file of the certificate of an encrypted or TDE backup. Not used by backup_rman."},
-                            "password": {"type": "string", "description": "Password. backup_mssql: the password of the private key file. Not used by backup_rman."},
+                            "password": {"type": "string", "description": "Password. backup_mssql: the password of the private key file. Not used by backup_rman. FastBCP 1.8.1+: a secret reference instead of the password, as the whole value: '{secret:<store>:<path>}' or '{secret:<path>}' (default store: wincred on Windows, file on Linux); stores env (an environment variable of the FastBCP process), wincred (Windows Credential Manager generic credential, Windows only), keepass ('Group/Sub/Title' or 'uuid:<UUID>' in a KeePass database set by FASTBCP_SECRETS_KEEPASS_FILE) and file (a file of $CREDENTIALS_DIRECTORY, else /run/secrets). FastBCP reads it before connecting and logs only its name; the preview shows it unmasked. Refused with a connect_string: put the reference in the connect_string. Older versions take it literally as the password."},
                             "trusted_auth": {
                                 "type": "boolean",
                                 "description": "Use trusted authentication. Refused by adbc_teradata and adbc_db2; not used by backup_mssql / backup_rman.",
@@ -246,7 +269,12 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                                     "directory and the files here and leave server and database empty: "
                                     "'adbc.arpemsbackup.path=/var/opt/mssql/backup;"
                                     "adbc.arpemsbackup.file=\"sales_full.bak;sales_log_1.trn\";"
-                                    "adbc.arpemsbackup.read_mode=changes' (changes, net_changes or deletes)."
+                                    "adbc.arpemsbackup.read_mode=changes' (changes, net_changes or deletes). "
+                                    "FastBCP 1.8.1+: a secret reference '{secret:<store>:<path>}' can be the whole value of any key "
+                                    "('...;Password={secret:wincred:DWH_reader}') or the password of the user in a uri= "
+                                    "('uri=postgresql://reader:{secret:file:pg_reader}@host:5432/db'). adbc_* (1.8.1+): a TLS "
+                                    "profile written here ('tls_profile=pqc', also 'TLS Profile=', 'TlsProfile=' or "
+                                    "'adbc.<driver>.tls_profile=') wins over FASTBCP_SOURCE_STRICT_SECURITY."
                                 ),
                             },
                             "dsn": {
@@ -324,7 +352,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             },
                             "merge": {
                                 "type": "boolean",
-                                "description": "Merge parallel output files into one. true = slower but produces a single file. false (default) = faster, produces N files (one per thread), better for parallel downstream import.",
+                                "description": "Merge parallel output files into one. true = slower but produces a single file. false (default) = faster, produces N files (one per thread), better for parallel downstream import. Only csv, tsv, bson and binary outputs can be merged from FastBCP 1.8.1: true with parquet, json or xlsx stops the run (exit code 1). A .gz output cannot be merged.",
                                 "default": False,
                             },
                         },
@@ -336,7 +364,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             "method": {
                                 "type": "string",
                                 "enum": [e.value for e in ParallelismMethod],
-                                "description": "Parallelism method. Ntile: even distribution on numeric key. DataDriven: distinct value partitions, works with any data type. Physical: split on the physical row location, no key needed; resolved to Ctid (PostgreSQL), Rowid (Oracle), Physloc (SQL Server), NZDataSlice (Netezza) or Pages (backup_mssql, backup_rman) from the connection type; needs schema and table (FastBCP 1.4+); not available on Teradata or Db2. Physloc, Ctid, Rowid, NZDataSlice: the engine-specific names, deprecated since 1.4 (removed in 2.0), still needed on FastBCP < 1.4. RangeId: numeric min/max range. Random: modulo-based approximate distribution (avoid in production). Timepartition: partition by time column (FastBCP 0.30+). DBPartition: one chunk per native table partition, for SQL Server, PostgreSQL, Oracle, MySQL, Teradata and Db2 for LUW (adbc_db2, range partitioning); needs schema and table, no key (FastBCP 1.3+). None: single-threaded. backup_mssql / backup_rman accept only None and Physical. Call `fastbcp_info` with action='parallelism' if unsure.",
+                                "description": "Parallelism method. Ntile: even distribution on numeric key. DataDriven: distinct value partitions, works with any data type (one '<column>=<value>' folder per value; from FastBCP 1.8.1 characters such as / : * ? % = in a value are percent-encoded in the folder name). Physical: split on the physical row location, no key needed; resolved to Ctid (PostgreSQL), Rowid (Oracle), Physloc (SQL Server), NZDataSlice (Netezza) or Pages (backup_mssql, backup_rman) from the connection type; needs schema and table (FastBCP 1.4+), except on backup_mssql / backup_rman where a query is accepted too; not available on Teradata or Db2. Physloc, Ctid, Rowid, NZDataSlice: the engine-specific names, deprecated since 1.4 (removed in 2.0), still needed on FastBCP < 1.4. RangeId: numeric min/max range. Random: modulo-based approximate distribution (avoid in production). Timepartition: partition by time column (FastBCP 0.30+). DBPartition: one chunk per native table partition, for SQL Server, PostgreSQL, Oracle, MySQL, Teradata and Db2 for LUW (adbc_db2, range partitioning); needs schema and table, no key (FastBCP 1.3+). None: single-threaded. backup_mssql / backup_rman accept only None and Physical. Call `fastbcp_info` with action='parallelism' if unsure.",
                                 "default": "None",
                             },
                             "distribute_key_column": {
@@ -381,7 +409,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                     },
                     "config_file": {
                         "type": "string",
-                        "description": "Path to a YAML configuration file (--config parameter, requires FastBCP 0.30+)",
+                        "description": "Path to a YAML configuration file (--config parameter, requires FastBCP 0.30+). From FastBCP 1.8.1 an unknown or misplaced key stops the run, with a suggestion, instead of being ignored.",
                     },
                     "os_type": {
                         "type": "string",
@@ -508,6 +536,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
 
         try:
             # Extract os_type before passing to ExportRequest (not part of the model)
+            os_type_given = "os_type" in arguments
             os_type = arguments.pop("os_type", "linux")
 
             # Extract config_file before passing to ExportRequest (not part of the model)
@@ -530,10 +559,13 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                     )
                     suggested_method = suggestion["method"]
                     # Physical-location methods need schema + table, not a query
+                    # (backup files take both)
                     source_args = arguments.get("source") or {}
                     if suggested_method in (
                         "Physical", "Ctid", "Rowid", "Physloc", "NZDataSlice"
-                    ) and not (source_args.get("schema") and source_args.get("table")):
+                    ) and source_type.strip().lower() not in BACKUP_TYPES and not (
+                        source_args.get("schema") and source_args.get("table")
+                    ):
                         suggested_method = "None"
                     # The changes of a table (backup_mssql read_mode) are read on one thread
                     if backup_driver_option(
@@ -559,6 +591,16 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 command_builder.version_detector.capabilities,
                 command_builder.version_detector._detected_version,
             )
+
+            # Secret references (FastBCP 1.8.1+): where they run
+            references = _secret_references_of(arguments.get("source") or {})
+            if os_type_given and os_type == "linux" and any(
+                secret_store(ref) == "wincred" for ref in references
+            ):
+                version_warnings.append(
+                    "The wincred secret store (Windows Credential Manager) is available on "
+                    "Windows only: on Linux use the file, keepass or env store"
+                )
 
             # Build command
             command = command_builder.build_command(request, config_file=config_file)
@@ -593,6 +635,17 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 response.append(auto_parallelism_note)
                 response.append("To override, re-call with explicit `method` and `degree` in options.")
 
+            if references:
+                response.append("")
+                response.append(
+                    "**Secret references** (FastBCP 1.8.1+): FastBCP reads "
+                    + ", ".join(f"`{ref}`" for ref in references)
+                    + " before it connects, and logs only their names; a secret that cannot be "
+                    "read stops the run (exit code 1) before any connection. In PowerShell write "
+                    "each reference between single quotes (`'{secret:...}'`): unquoted, `{...}` is "
+                    "a script block. The execute tool passes them unchanged."
+                )
+
             if version_warnings:
                 response.append("")
                 response.append("## Version Compatibility Warnings")
@@ -614,7 +667,8 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "3. Set `confirmation: true` to proceed",
                 "",
                 "## Security Notice:",
-                "- Passwords are masked in this preview (shown as ******)",
+                "- Passwords are masked in this preview (shown as ******); a password given as a "
+                "secret reference (`{secret:...}`) is shown, since it names the secret, not its value",
                 "- The actual execution will use the real passwords you provided",
                 "- All executions are logged (with masked passwords) to: "
                 + log_dir_str,
@@ -824,7 +878,9 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "## Notes:",
                 "- ADBC (adbc_*) and backup (backup_mssql, backup_rman) connection types write parquet only; the other sources support all output formats",
                 "- backup_mssql / backup_rman: `server` is the backup directory, `database` the backup files; methods None or Physical only",
-                "- backup_mssql (1.7.5+): log backups (`.trn`) named in `database` are applied: the table as it is at the end of the last one",
+                "- backup_mssql (1.7.5+): log backups (`.trn`) named in `database` are applied: the table as it is at the end of the last one; `ASOF(ts:...)` / `ASOF(lsn:...)` at the end of the query reads it at a point in time (1.8.1+)",
+                "- `merge` is for csv, tsv, bson and binary outputs: FastBCP 1.8.1+ refuses it for parquet, json and xlsx",
+                "- Secret references (FastBCP 1.8.1+): `{secret:<store>:<path>}` in place of the password of any source",
                 "- Connection types, parallel methods and the other enumerated values are case-insensitive since FastBCP 1.7; the MCP always emits the canonical spelling, which older versions require",
                 "- Parallelism method availability depends on source database type",
                 "- Cloud storage targets require a cloud_profile configuration",
@@ -950,6 +1006,11 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
             f"- Cloud Profile: {'Yes' if caps['supports_cloud_profile'] else 'No'}",
             f"- Merge: {'Yes' if caps['supports_merge'] else 'No'}",
             f"- Config File: {'Yes' if caps['supports_config_file'] else 'No'}",
+            f"- Merge refused for parquet / json / xlsx: {'Yes' if caps['refuses_merge_parquet_json_xlsx'] else 'No'}",
+            f"- Secret References: {'Yes' if caps['supports_secret_references'] else 'No'}",
+            f"- TLS Profiles (adbc_*): {'Yes' if caps['supports_tls_profiles'] else 'No'}",
+            f"- Log Backups (backup_mssql): {'Yes' if caps['supports_backup_mssql_log_backups'] else 'No'}",
+            f"- Backup Point in Time (backup_mssql): {'Yes' if caps['supports_backup_mssql_point_in_time'] else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1038,15 +1099,22 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "`connect_string` (1.7.4+) wins over both. What cannot be replayed (a transaction still open at the "
                 "end of the log, a bulk load under `BULK_LOGGED`, the log of a TDE database) fails the export, "
                 "naming it\n"
+                "- **Point in time** (1.8.1+): end the query with `ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])` (local time "
+                "of the SQL Server) or `ASOF(lsn:<lsn>)`, e.g. `SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)`, "
+                "with the full backup and every log backup up to the point in `database`. FULL recovery model; not "
+                "for the log of a TDE database nor In-Memory OLTP tables. One point per read: refused with "
+                "`adbc.arpemsbackup.restore_point` or `restore_log=false` in `connect_string`, and with "
+                "`FASTBCP_APPLY_SOURCEDB_LOGS=false`\n"
                 "- **Changes of a table** (1.7.3+), for incremental loads: `adbc.arpemsbackup.read_mode` = "
                 "`changes`, `net_changes` or `deletes` in `connect_string`, with `adbc.arpemsbackup.path` and "
                 "`adbc.arpemsbackup.file` there too (`server` and `database` empty); method `None`; the table needs "
                 "a primary key; keep the highest `__commit_lsn` for the next run\n"
                 "- No login: encrypted or TDE backups (1.6.6+) take the certificate's private key file in `user` "
                 "and its password in `password`\n"
-                "- **Parallelism**: `Physical` (resolves to Pages; needs schema and table) or `None`; no other method\n"
-                "- `query` is limited to `SELECT * | col1, col2, ... FROM [schema.]table`\n"
-                "- `FASTBCP_BACKUP_RESTORE_POINT=full` reads the last full backup only, "
+                "- **Parallelism**: `Physical` (resolves to Pages; with schema and table, or with a query) or `None`; no other method\n"
+                "- `query` is limited to `SELECT * | col1, col2, ... FROM [schema.]table`, with `ASOF(...)` from 1.8.1\n"
+                "- `FASTBCP_BACKUP_RESTORE_POINT=full` reads the last full backup only (1.8.1+ also `set:<id>`, "
+                "`asof:<time>`, `lsn:<lsn>` and `ts:<time>`; `ASOF(...)` in the query wins over it), "
                 "`FASTBCP_BACKUP_RESTORE_MODE=best_effort` skips a backup that cannot be used (1.6.7+); "
                 "`FASTBCP_INDEX_DIR` for an account without a usable home"
             ),
@@ -1056,7 +1124,8 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "(`full_*`); since 1.6.8, paths and `**` too (`l0/*;l1/**`, `**`) for incremental chains\n"
                 "- No credentials: `user`, `password` and trusted authentication are not used; encrypted backup "
                 "sets are refused\n"
-                "- **Parallelism**: `Physical` (resolves to Pages; needs schema and table) or `None`; no other method\n"
+                "- **Parallelism**: `Physical` (resolves to Pages; with schema and table, or with a query) or `None`; no other method\n"
+                "- Point-in-time reads (`ASOF`) are for `backup_mssql` only\n"
                 "- `query` is limited to `SELECT * | col1, col2, ... FROM [[container.]owner.]table`\n"
                 "- `FASTBCP_BACKUP_RESTORE_POINT=full` reads the level 0 only, "
                 "`FASTBCP_BACKUP_RESTORE_MODE=best_effort` skips a backup that cannot be used (1.6.8+); "
@@ -1067,6 +1136,17 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
         db_tip = db_tips.get(source_type, (
             "- Call `fastbcp_info` with action='parallelism' with your table characteristics for a specific recommendation"
         ))
+
+        if source_type.startswith("adbc_"):
+            db_tip += (
+                "\n- **TLS profile** (FastBCP 1.8.1+): `FASTBCP_SOURCE_STRICT_SECURITY` = `default`, `pqc`, `cnsa2` or "
+                "`cnsa1`, on the `adbc_*` types only. A `tls_profile` in `connect_string` wins; when neither is set, "
+                "`ARPEIO_ADBC_TLS_PROFILE` applies"
+            )
+            if source_type == "adbc_mssql":
+                db_tip += (
+                    ". With `pqc` or `cnsa2`, `adbc_mssql` uses strict encryption (TDS 8.0) with a verified certificate"
+                )
 
         # Format-specific tips
         format_tips = {
@@ -1108,6 +1188,25 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
             f"Call `fastbcp_preview_export` with your source, output, and options. It validates your database parameters while building the command.",
             "",
             format_tip,
+            "",
+            "**Passwords: secret references (FastBCP 1.8.1+)**",
+            "- Give `password` as `{secret:<store>:<path>}` (or `{secret:<path>}`, default store `wincred` on Windows, "
+            "`file` on Linux): FastBCP reads the secret before connecting and logs only its name. Older versions take "
+            "the reference literally as the password",
+            "- Stores: `env` (an environment variable of the FastBCP process), `wincred` (Windows Credential Manager "
+            "generic credential, Windows only), `keepass` (`Group/Sub/Title` or `uuid:<UUID>` in a KeePass database), "
+            "`file` (a file of `$CREDENTIALS_DIRECTORY`, else `/run/secrets`)",
+            "- In a `connect_string`: the whole value of any key (`Password={secret:...}`), or the password of the user "
+            "in a `uri=`. A reference in `password` is refused when there is a `connect_string`. The credentials of the "
+            "cloud storage do not take references",
+            "- Settings: the `Secrets` section of the settings file, or `FASTBCP_SECRETS_STORE`, "
+            "`FASTBCP_SECRETS_KEEPASS_FILE`, `FASTBCP_SECRETS_KEEPASS_KEY`, `FASTBCP_SECRETS_KEEPASS_PASSWORD` and "
+            "`FASTBCP_SECRETS_FILE_DIR`",
+            "- PowerShell: write the reference between single quotes (`'{secret:...}'`)",
+            *(
+                ["- `oraodp`: a secret holding both `'` and `\"` cannot be written in its connection string"]
+                if source_type == "oraodp" else []
+            ),
             "",
             f"### 4. Execute",
             f"Call `fastbcp_execute_export` with the command from the preview.",

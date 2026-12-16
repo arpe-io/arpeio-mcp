@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.3.18] - 2026-12-16
+
+### Added
+
+- **LakeXpress 0.7.0 and 0.7.1 support**: new registry entries `0.7.0` and `0.7.1`, now the latest known version. The README says "up to 0.7.1".
+  - **Partition-level incremental sync** (0.7.1): `incremental_partition_config`, `incremental_partition_safety_lag`, `incremental_partition_tz_column` and `incremental_partition_tz_value` on `config_create`, and the new command `sync_reset_partition` (`sync[reset_partition]`) with `partition_values` or `all_partitions`. One watermark per tag, from SQL Server to Snowflake. The keys of the configuration are checked before the preview, a binary older than 0.7.1 gets a warning, and `action="version"` gains `supports_partition_sync`.
+  - **`publish_n_jobs`** (0.7.0) on `config_create`, 1 to 256: the number of tables published at the same time by `sync` on Snowflake, the only target that publishes each table as soon as it is exported.
+  - **`parquet_row_group_size`** (0.7.0) on `config_create`, 1 to 100000000 rows.
+  - **`force`** (0.7.0) on `sync`, with `resume`: takes over a run left running by a process that is gone. Refused without `resume`, as LakeXpress does (exit 10). The preview explanation says to check that no other process is running it.
+  - Version-compatibility warnings: these three options against a binary older than 0.7.0; a Redshift, Databricks or Fabric Warehouse target (in `action="workflow"`) against a binary older than 0.7.0, where an incremental table holds only the rows of its last run.
+  - Workflow notes and a "LakeXpress 0.7 notes" section in the server instructions: the per-table publish on Snowflake, the exit codes (45 for a resume with nothing to resume, 40 with the exported tables published, 46), the resume after a crash, the incremental tables of Redshift, Databricks and Fabric Warehouse, the `ALTER TABLE` a LakeXpress database created before 0.7.0 needs for the new options, the bundled FastBCP (1.7.1 up to 0.7.0, 1.8.1 from 0.7.1), and the upper bound of an Oracle `ORA_ROWSCN` incremental table with the grants it needs (0.7.1).
+  - `action="version"` capabilities gain `supports_publish_n_jobs`, `supports_parquet_row_group_size`, `supports_resume_force`, `publishes_per_table`, `keeps_every_increment` and `supports_oracle_scn_bound`.
+- **FastBCP 1.8.1 support**: new registry entry `1.8.1.0`, now the latest known version (1.7.6 and 1.8.0 were release candidates only). FastBCP 1.8.1 has no new command-line option. The README says "up to 1.8.1".
+  - **Secret references**: `{secret:<store>:<path>}` or `{secret:<path>}` in place of the password, in `password` or in `connect_string`, with the stores `env`, `wincred`, `keepass` and `file`. A reference in `password` with a `connect_string` is refused, as FastBCP does, the backup types included. The preview shows a reference instead of masking it, and warns about the `wincred` store when `os_type` is `linux`; connection strings stay masked.
+  - **`backup_mssql` at a point in time**: `ASOF(ts:...)` or `ASOF(lsn:...)` at the end of the query. Refused: a malformed or repeated clause, `restore_point` or `restore_log=false` in `connect_string`, and `backup_rman`.
+  - **`merge`**: FastBCP 1.8.1 stops on `--merge true` with a Parquet, JSON or Excel output. The descriptions and the server instructions say so, and the preview warns when the detected version (or the latest known one) refuses it. It also warns on a `.gz` output, which cannot be merged.
+  - Version-compatibility warnings: a secret reference, `ASOF` or a `lsn:` / `ts:` `restore_point` against a binary older than 1.8.1; `ASOF` without log backups, or with a source that is not a SQL Server backup; a secret with `oraodp`, which cannot take both `'` and `"`.
+  - A "FastBCP 1.8 notes" section in the server instructions, also with the TLS profiles of the `adbc_*` types (`FASTBCP_SOURCE_STRICT_SECURITY`), the percent-encoded `DataDriven` folder names, the unknown keys of a YAML config that now stop the run, `FASTBCP_GEOPARQUET_VERSION` and the bundled driver versions.
+  - `action="version"` capabilities gain `supports_backup_mssql_point_in_time`, `supports_secret_references`, `supports_tls_profiles` and `refuses_merge_parquet_json_xlsx`; the text also lists the log backups of `backup_mssql`.
+- **Doc search**: FastBCP 1.8 is served at `/latest/` and 1.7 moved to `/1.7/`. LakeXpress 0.7 is served at `/latest/`; the 0.6 pages are no longer published, so a 0.6 binary gets the 0.7 pages.
+- **LakeXpress 0.6.10 to 0.6.16 support**: new registry entries `0.6.10`, `0.6.11`, `0.6.12`, `0.6.14`, `0.6.15` and `0.6.16` (there is no 0.6.13).
+  - **IBM Db2 for LUW and IBM Netezza sources** (0.6.14): `db2` and `netezza` in the source list of the registry, of `lakexpress_info` (`action="capabilities"`, and `source_type` of `action="workflow"`) and of the server instructions. They are set in the credentials file (`"ds_type": "db2"` / `"netezza"`), so the preview cannot see them: `action="workflow"` gives their notes (ADBC driver block of the licence, exit 13 without it; Db2 through `adbc_db2` only, FastBCP 1.7.0+, one stream unless a key-based method is set; Netezza through `adbc_netezza` or `nzsql`, split by data slice, not yet run by LakeXpress against a server), and warns when the detected binary is older than 0.6.14.
+  - **`Lz4Raw` compression** (0.6.16): new `compression_type` value, the Parquet `LZ4_RAW` codec. The description, the capabilities and the preview explanation say that `Lz4` is the deprecated framing, which DuckDB (MotherDuck, DuckLake) refuses to read; the workflow notes for these two targets recommend `Lz4Raw`.
+  - **`fastbcp_p` 0 and negative degrees** (0.6.16): 0 uses every core of the machine, -N the cores divided by N. `fastbcp_p` is now bounded to -1023..1023 in the model and in the tool schema (`minimum` / `maximum`), the range FastBCP accepts. The preview explanation says what the degree means, and warns that with `n_jobs` above 1 a degree of 0 or below can ask for more streams than there are cores.
+  - **`Physical` method** (0.6.16): LakeXpress sends `--method Physical`, never `Ctid`, `Rowid` or `Physloc`. The `fastbcp_table_config` descriptions, the parallelism note and the server instructions list `None`, `Physical`, `Ntile`, `RangeId`, `Random`, `DataDriven`, `Timepartition` and `DBPartition`, and say to set `Physical` from 0.6.14 and `Ctid`, `Rowid` or `Physloc` before (before 0.6.14 LakeXpress stored the method FastBCP prints, `Physical (Ctid)`, which a re-run of the job passes back and FastBCP refuses); the older names are still accepted and sent as `Physical` from 0.6.16 (`PhysLoc` is no longer listed). The workflow notes for PostgreSQL, SQL Server and Oracle say which locator `Physical` resolves to and that up to 0.6.15 the engine-specific name was sent.
+  - **`log_level` DEBUG** (0.6.16): the `log_level` descriptions of every command, and the preview explanation of `sync`, `sync[export]` and `run`, say that FastBCP then logs at Debug level too.
+  - Version-compatibility warnings: `Lz4Raw` against a binary older than 0.6.16; `fastbcp_p` 0 or below against a binary older than 0.6.16, which runs it on one stream; a `DataDriven` or `Timepartition` method in `fastbcp_table_config` against 0.6.11 to 0.6.14, which fail these exports with exit 41 (fixed in 0.6.15); `Physical` in `fastbcp_table_config` against a binary older than 0.6.14; a `db2` or `netezza` source (in `action="workflow"`) against a binary older than 0.6.14. `action="version"` capabilities gain `supports_auto_parallel_degree`, `sends_physical_method`, `supports_fastbcp_debug_log`, `partitioned_export_broken` and `supports_physical_in_table_config`.
+  - Workflow notes and the "LakeXpress 0.6 notes" of the server instructions: the bundled FastBCP (1.6.8 up to 0.6.11, then 1.7.1), exit code 48 (0.6.14, incomplete CDM metadata), the list and delete rights the storage credentials need from 0.6.11, the incremental folder layout of 0.6.10, and the MotherDuck fix of 0.6.16 for `DataDriven` and `Timepartition` exports.
+
+### Changed
+
+- The secret reference and `ASOF` helpers moved from `src/fasttransfer/validators.py` to `src/base/secret_references.py` and `src/base/backup_asof.py`, used by both products. FastTransfer behaves as before.
+
+### Fixed
+
+- FastBCP `merge`: the command now has `--merge true`. `--merge` takes a value, and FastBCP stops on `--merge` alone ("must be followed by a value").
+- FastBCP `backup_mssql` / `backup_rman`: the `Physical` method is accepted with a `query`, without `schema` and `table`, and is suggested for it. The driver slices the table that the query names.
+- FastBCP: `-X`, the short name of `--sourcepassword`, is masked in the previews and the execution logs (only `-x` was).
+
 ## [0.3.17] - 2026-12-14
 
 ### Added

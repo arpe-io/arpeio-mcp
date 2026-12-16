@@ -6,7 +6,7 @@ all LakeXpress parameters and ensuring parameter compatibility.
 """
 
 from enum import Enum
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -30,6 +30,7 @@ class CommandType(str, Enum):
     SYNC = "sync"
     SYNC_EXPORT = "sync_export"
     SYNC_PUBLISH = "sync_publish"
+    SYNC_RESET_PARTITION = "sync_reset_partition"
     RUN = "run"
     STATUS = "status"
     CLEANUP = "cleanup"
@@ -45,6 +46,8 @@ class SourceDatabaseType(str, Enum):
     MARIADB = "mariadb"
     SAPHANA = "saphana"
     TERADATA = "teradata"
+    DB2 = "db2"  # IBM Db2 for LUW, 0.6.14+
+    NETEZZA = "netezza"  # IBM Netezza, 0.6.14+
 
 
 class LogDatabaseType(str, Enum):
@@ -96,6 +99,7 @@ class CompressionType(str, Enum):
     SNAPPY = "Snappy"
     GZIP = "Gzip"
     LZ4 = "Lz4"
+    LZ4RAW = "Lz4Raw"  # Parquet LZ4_RAW codec, 0.6.16+
     NONE = "None"
 
 
@@ -226,6 +230,24 @@ class ConfigCreateParams(GlobalOptions):
     incremental_safety_lag: Optional[int] = Field(
         None, description="Safety lag in seconds for incremental exports"
     )
+    incremental_partition_config: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Partition-level incremental tables, one watermark per tag (LakeXpress "
+            "0.7.1+): table=schema.table;partition_column=COL;"
+            "partition_source=FILE.csv|FILE.sql;column=COL;type=datetime[;start=DATE], "
+            "or partition_source_table=[database.]schema.table"
+        ),
+    )
+    incremental_partition_safety_lag: Optional[int] = Field(
+        None, ge=0, description="Safety lag in seconds of the partition-level tables"
+    )
+    incremental_partition_tz_column: Optional[str] = Field(
+        None, description="Time zone column of the partition-level tables, or none"
+    )
+    incremental_partition_tz_value: Optional[Literal["UTC", "LOCAL"]] = Field(
+        None, description="Time zone of the watermark column: UTC or LOCAL"
+    )
 
     # Storage
     output_dir: Optional[str] = Field(
@@ -242,9 +264,38 @@ class ConfigCreateParams(GlobalOptions):
     fastbcp_dir_path: Optional[str] = Field(
         None, description="Path to FastBCP binary directory"
     )
-    fastbcp_p: Optional[int] = Field(None, description="FastBCP parallel degree")
+    fastbcp_p: Optional[int] = Field(
+        None,
+        ge=-1023,
+        le=1023,
+        description=(
+            "FastBCP parallel degree of the tables above large_table_threshold: "
+            "1 for one stream (default), 2 to 1023 for a fixed number of "
+            "streams; 0 for every core of the machine and -N for the cores "
+            "divided by N need LakeXpress 0.6.16+ (earlier versions run any "
+            "value below 2 on one stream)"
+        ),
+    )
     n_jobs: Optional[int] = Field(
         None, description="Number of concurrent table exports"
+    )
+    publish_n_jobs: Optional[int] = Field(
+        None,
+        ge=1,
+        le=256,
+        description=(
+            "Number of tables published at the same time, 1 to 256 (default: "
+            "n_jobs). Used by sync on Snowflake only (LakeXpress 0.7.0+)"
+        ),
+    )
+    parquet_row_group_size: Optional[int] = Field(
+        None,
+        ge=1,
+        le=100_000_000,
+        description=(
+            "Rows per Parquet row group, 1 to 100000000 (LakeXpress 0.7.0+). "
+            "Default: FASTBCP_RGSIZE when it is exported, else the FastBCP default"
+        ),
     )
     compression_type: Optional[CompressionType] = Field(
         None, description="Parquet compression type"
@@ -256,7 +307,10 @@ class ConfigCreateParams(GlobalOptions):
         None,
         description=(
             "Per-table parallelism override — this is how you set parallelism methods "
-            "(Ntile, DataDriven, PhysLoc, Ctid, Rowid, RangeId, Random, Timepartition) in LakeXpress. "
+            "(None, Physical, Ntile, RangeId, Random, DataDriven, Timepartition, DBPartition) in LakeXpress. "
+            "Physical (LakeXpress 0.6.14+) splits by physical row location (PostgreSQL, SQL Server, Oracle, Netezza); "
+            "before 0.6.14 use the older names Ctid, Rowid and Physloc, which are still accepted, and LakeXpress 0.6.16+ "
+            "sends them as Physical. "
             "Format: 'schema.table:method:key:degree[;...]'. "
             "Example: 'dbo.orders:Timepartition:o_orderdate:16;dbo.lineitem:Ntile:l_orderkey:8'. "
             "LakeXpress does NOT have --parallelmethod or --parallelkey flags."
@@ -326,6 +380,30 @@ class ConfigCreateParams(GlobalOptions):
         return self
 
     @model_validator(mode="after")
+    def validate_incremental_partition(self):
+        """Keys of incremental_partition_config, as LakeXpress checks them (exit 10)."""
+        for spec in self.incremental_partition_config or []:
+            pairs = [p.partition("=") for p in spec.split(";") if p.strip()]
+            keys = {k.strip().lower(): v.strip() for k, _, v in pairs}
+            missing = {"table", "partition_column", "column", "type"} - {
+                k for k, v in keys.items() if v
+            }
+            if missing:
+                raise ValueError(
+                    f"incremental_partition_config: missing {', '.join(sorted(missing))}"
+                )
+            if bool(keys.get("partition_source")) == bool(
+                keys.get("partition_source_table")
+            ):
+                raise ValueError(
+                    "incremental_partition_config needs one of partition_source and "
+                    "partition_source_table"
+                )
+            if keys["type"].lower() != "datetime":
+                raise ValueError("incremental_partition_config: type must be datetime")
+        return self
+
+    @model_validator(mode="after")
     def validate_publish_method_requires_target(self):
         """Validate publish_method requires publish_target."""
         if self.publish_method and not self.publish_target:
@@ -366,6 +444,13 @@ class SyncParams(BaseModel):
 
     sync_id: Optional[str] = Field(None, description="The sync_id to execute")
     resume: bool = Field(False, description="Resume an incomplete run")
+    force: bool = Field(
+        False,
+        description=(
+            "With resume: take over a run left 'running' by a process that is "
+            "gone (LakeXpress 0.7.0+)"
+        ),
+    )
     run_id: Optional[str] = Field(
         None, description="Specific run_id to resume or continue"
     )
@@ -398,6 +483,13 @@ class SyncParams(BaseModel):
     env_name: Optional[str] = Field(
         None, description="Environment name for configuration isolation (0.3.0+)"
     )
+
+    @model_validator(mode="after")
+    def validate_force(self):
+        """LakeXpress exits 10 on --force without --resume."""
+        if self.force and not self.resume:
+            raise ValueError("force is only valid with resume (sync --resume --force)")
+        return self
 
 
 class SyncExportParams(BaseModel):
@@ -465,6 +557,24 @@ class SyncPublishParams(BaseModel):
     env_name: Optional[str] = Field(
         None, description="Environment name for configuration isolation (0.3.0+)"
     )
+
+
+class SyncResetPartitionParams(GlobalOptions):
+    """Parameters for sync[reset_partition] command (0.7.1+)."""
+
+    sync_id: str = Field(..., description="The sync_id of the table")
+    table: str = Field(..., description="Partition-level table, as schema.table")
+    partition_values: Optional[str] = Field(
+        None, description="Comma-separated tags, compared exactly"
+    )
+    all_partitions: bool = Field(False, description="Mark every tag of the table")
+
+    @model_validator(mode="after")
+    def validate_one_choice(self):
+        """Exactly one of partition_values and all_partitions."""
+        if bool(self.partition_values) == self.all_partitions:
+            raise ValueError("Give one of partition_values and all_partitions.")
+        return self
 
 
 class RunParams(BaseModel):
@@ -574,6 +684,9 @@ class LakeXpressRequest(BaseModel):
     sync_publish: Optional[SyncPublishParams] = Field(
         None, description="Parameters for sync[publish]"
     )
+    sync_reset_partition: Optional[SyncResetPartitionParams] = Field(
+        None, description="Parameters for sync[reset_partition] (0.7.1+)"
+    )
     run: Optional[RunParams] = Field(None, description="Parameters for run")
     status: Optional[StatusParams] = Field(None, description="Parameters for status")
     cleanup: Optional[CleanupParams] = Field(None, description="Parameters for cleanup")
@@ -598,6 +711,7 @@ class LakeXpressRequest(BaseModel):
             CommandType.SYNC: "sync",
             CommandType.SYNC_EXPORT: "sync_export",
             CommandType.SYNC_PUBLISH: "sync_publish",
+            CommandType.SYNC_RESET_PARTITION: "sync_reset_partition",
             CommandType.RUN: "run",
             CommandType.STATUS: "status",
             CommandType.CLEANUP: "cleanup",
