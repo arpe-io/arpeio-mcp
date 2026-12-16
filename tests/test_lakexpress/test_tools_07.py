@@ -180,7 +180,7 @@ class TestInstructions:
         section = self._section()
         for needle in ("publish_n_jobs", "parquet_row_group_size", "FASTBCP_RGSIZE", "`force`",
                        "exits 45", "Redshift", "Databricks", "Fabric Warehouse", "FastBCP 1.8.1",
-                       "V_$DATABASE", "not released yet"):
+                       "V_$DATABASE", "Partition-level sync"):
             assert needle in section, needle
 
     def test_bundled_fastbcp_is_up_to_date(self):

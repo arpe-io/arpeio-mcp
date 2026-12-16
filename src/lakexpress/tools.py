@@ -133,6 +133,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                             "logdb_init/lxdb_init: initialize databases. "
                             "config_create: set up sync configuration. "
                             "sync/sync_export/sync_publish: execute pipeline steps. "
+                            "sync_reset_partition: mark tags for reload by the next sync (0.7.1+). "
                             "run: full pipeline execution. "
                             "status: check pipeline status. "
                             "cleanup: remove completed data."
@@ -603,6 +604,25 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                                 "type": "integer",
                                 "description": "Safety lag in seconds for incremental exports",
                             },
+                            "incremental_partition_config": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Partition-level incremental tables: one watermark per value of a column, for example per historian tag (LakeXpress 0.7.1+, SQL Server source, publish to Snowflake only). One string per table: 'table=dbo.History;partition_column=TagName;partition_source=tags.csv;column=DateTime;type=datetime;start=2026-01-01'. To read the tags from a table, replace partition_source with partition_source_table=[database.]schema.table",
+                            },
+                            "incremental_partition_safety_lag": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Partition-level tables: the upper bound of a sync is the clock of the source minus this many seconds (default 300)",
+                            },
+                            "incremental_partition_tz_value": {
+                                "type": "string",
+                                "enum": ["UTC", "LOCAL"],
+                                "description": "Partition-level tables: must match the times in the watermark column, UTC (default) or LOCAL (time of the server). The wrong value skips rows: ask the user",
+                            },
+                            "incremental_partition_tz_column": {
+                                "type": "string",
+                                "description": "Partition-level tables: time zone column to filter on incremental_partition_tz_value, for example wwTimeZone (default none)",
+                            },
                             "output_dir": {
                                 "type": "string",
                                 "description": "Local output directory. Mutually exclusive with target_storage_id",
@@ -975,6 +995,38 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
                                 "description": "Environment name for configuration isolation (0.3.0+)",
                             },
                         },
+                    },
+                    "sync_reset_partition": {
+                        "type": "object",
+                        "description": "Mark tags of a partition-level table for reload (LakeXpress 0.7.1+). It only writes marks: the next sync exports these tags again from start and replaces their rows. Give partition_values or all_partitions.",
+                        "properties": {
+                            "auth_file": {
+                                "type": "string",
+                                "description": "Path to authentication/credentials JSON file",
+                            },
+                            "log_db_auth_id": {
+                                "type": "string",
+                                "description": "Log database credential ID",
+                            },
+                            "sync_id": {
+                                "type": "string",
+                                "description": "The sync_id of the table",
+                            },
+                            "table": {
+                                "type": "string",
+                                "description": "Partition-level table, as schema.table",
+                            },
+                            "partition_values": {
+                                "type": "string",
+                                "description": "Comma-separated tags, compared exactly. A tag that holds a comma needs all_partitions",
+                            },
+                            "all_partitions": {
+                                "type": "boolean",
+                                "default": False,
+                                "description": "Every tag of the table, for example after its Snowflake table was dropped",
+                            },
+                        },
+                        "required": ["auth_file", "log_db_auth_id", "sync_id", "table"],
                     },
                     "sync_publish": {
                         "type": "object",
@@ -1699,6 +1751,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[List[To
             f"- Per-table Publish of sync (Snowflake): {'Yes' if caps['publishes_per_table'] else 'No'}",
             f"- Every Increment Kept on Redshift / Databricks / Fabric Warehouse: {'Yes' if caps['keeps_every_increment'] else 'No'}",
             f"- Oracle ORA_ROWSCN Bound from the Current SCN: {'Yes' if caps['supports_oracle_scn_bound'] else 'No'}",
+            f"- Partition-level Sync (--incremental_partition_config): {'Yes' if caps['supports_partition_sync'] else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1791,6 +1844,11 @@ def _build_command_explanation(request: LakeXpressRequest) -> str:
                 parts.append(f"Publish to: {p.publish_target}")
             if p.n_jobs and p.n_jobs > 1:
                 parts.append(f"Concurrent table exports: {p.n_jobs}")
+            for spec in p.incremental_partition_config or []:
+                parts.append(
+                    f"One watermark per tag: {spec} (LakeXpress 0.7.1+, SQL Server "
+                    "source, publish to Snowflake only)"
+                )
             if p.publish_n_jobs is not None:
                 parts.append(
                     f"Tables published at the same time: {p.publish_n_jobs} (used by "
@@ -1875,6 +1933,13 @@ def _build_command_explanation(request: LakeXpressRequest) -> str:
             parts.append(f"Sync ID: {request.sync_publish.sync_id}")
         if request.sync_publish and request.sync_publish.run_id:
             parts.append(f"Run ID: {request.sync_publish.run_id}")
+
+    elif cmd == CommandType.SYNC_RESET_PARTITION:
+        reset = request.sync_reset_partition
+        if reset:
+            tags = "every tag" if reset.all_partitions else reset.partition_values
+            parts.append(f"Mark for reload in {reset.table}: {tags}")
+            parts.append("The next sync reloads them; this command exports nothing")
 
     elif cmd == CommandType.RUN:
         if request.run:

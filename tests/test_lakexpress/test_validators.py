@@ -36,7 +36,7 @@ class TestCommandType:
 
     def test_all_14_command_types(self):
         """Test that there are exactly 19 command types."""
-        assert len(CommandType) == 19
+        assert len(CommandType) == 20
 
     def test_logdb_commands_exist(self):
         """Test logdb command types exist."""

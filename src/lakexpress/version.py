@@ -74,6 +74,9 @@ class VersionCapabilities:
     # 0.7.1+: the upper bound of an Oracle ORA_ROWSCN incremental table is the
     # current SCN instead of MAX(ORA_ROWSCN), a full scan.
     supports_oracle_scn_bound: bool = False
+    # 0.7.1+: config create --incremental_partition_config (one watermark per tag)
+    # and sync[reset_partition].
+    supports_partition_sync: bool = False
 
 
 # Static version registry: version string -> capabilities
@@ -1222,9 +1225,13 @@ VERSION_REGISTRY["0.7.0"] = replace(
 )
 
 # 0.7.1: FastBCP 1.8.1 bundled (was 1.7.1); ORA_ROWSCN bound from the current
-# SCN; no CLI surface change.
+# SCN; partition-level incremental sync (--incremental_partition_*,
+# sync[reset_partition]).
 VERSION_REGISTRY["0.7.1"] = replace(
-    VERSION_REGISTRY["0.7.0"], supports_oracle_scn_bound=True
+    VERSION_REGISTRY["0.7.0"],
+    commands=VERSION_REGISTRY["0.7.0"].commands | frozenset(["sync_reset_partition"]),
+    supports_oracle_scn_bound=True,
+    supports_partition_sync=True,
 )
 
 # Publish targets whose incremental tables lost the earlier increments before 0.7.0
@@ -1347,6 +1354,21 @@ def check_version_compatibility(
                 f"{option} requires LakeXpress 0.7.0+, "
                 f"but detected version is {ver_str}"
             )
+
+    # Partition-level sync requires LakeXpress 0.7.1+
+    if not capabilities.supports_partition_sync and (
+        command == "sync_reset_partition"
+        or (command == "config_create" and params.get("incremental_partition_config"))
+    ):
+        ver_str = str(detected_version) if detected_version else "unknown"
+        option = (
+            "sync[reset_partition]"
+            if command == "sync_reset_partition"
+            else "--incremental_partition_config"
+        )
+        warnings.append(
+            f"{option} requires LakeXpress 0.7.1+, but detected version is {ver_str}"
+        )
 
     # Incremental tables on Redshift, Databricks and Fabric Warehouse before 0.7.0
     if command == "workflow" and not capabilities.keeps_every_increment:

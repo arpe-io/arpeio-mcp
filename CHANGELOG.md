@@ -1,10 +1,11 @@
 # Changelog
 
-## [0.3.18] - Unreleased
+## [0.3.18] - 2026-12-16
 
 ### Added
 
-- **LakeXpress 0.7.0 and 0.7.1 support**: new registry entries `0.7.0` and `0.7.1`, now the latest known version (0.7.1 is not released yet; it adds no option). The README says "up to 0.7.1".
+- **LakeXpress 0.7.0 and 0.7.1 support**: new registry entries `0.7.0` and `0.7.1`, now the latest known version. The README says "up to 0.7.1".
+  - **Partition-level incremental sync** (0.7.1): `incremental_partition_config`, `incremental_partition_safety_lag`, `incremental_partition_tz_column` and `incremental_partition_tz_value` on `config_create`, and the new command `sync_reset_partition` (`sync[reset_partition]`) with `partition_values` or `all_partitions`. One watermark per tag, from SQL Server to Snowflake. The keys of the configuration are checked before the preview, a binary older than 0.7.1 gets a warning, and `action="version"` gains `supports_partition_sync`.
   - **`publish_n_jobs`** (0.7.0) on `config_create`, 1 to 256: the number of tables published at the same time by `sync` on Snowflake, the only target that publishes each table as soon as it is exported.
   - **`parquet_row_group_size`** (0.7.0) on `config_create`, 1 to 100000000 rows.
   - **`force`** (0.7.0) on `sync`, with `resume`: takes over a run left running by a process that is gone. Refused without `resume`, as LakeXpress does (exit 10). The preview explanation says to check that no other process is running it.

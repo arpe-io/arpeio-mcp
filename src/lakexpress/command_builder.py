@@ -25,6 +25,7 @@ from .validators import (
     SyncParams,
     SyncExportParams,
     SyncPublishParams,
+    SyncResetPartitionParams,
     RunParams,
     StatusParams,
     CleanupParams,
@@ -117,6 +118,9 @@ class CommandBuilder(BaseCommandBuilder):
         elif cmd == CommandType.SYNC_PUBLISH:
             assert request.sync_publish is not None
             return self._build_sync_publish(request.sync_publish)
+        elif cmd == CommandType.SYNC_RESET_PARTITION:
+            assert request.sync_reset_partition is not None
+            return self._build_sync_reset_partition(request.sync_reset_partition)
         elif cmd == CommandType.RUN:
             assert request.run is not None
             return self._build_run(request.run)
@@ -162,6 +166,7 @@ class CommandBuilder(BaseCommandBuilder):
             "publishes_per_table": caps.publishes_per_table,
             "keeps_every_increment": caps.keeps_every_increment,
             "supports_oracle_scn_bound": caps.supports_oracle_scn_bound,
+            "supports_partition_sync": caps.supports_partition_sync,
         }
 
     def _build_global_options(self, params) -> List[str]:
@@ -297,6 +302,12 @@ class CommandBuilder(BaseCommandBuilder):
                 cmd.extend(["--incremental_table", inc])
         if params.incremental_safety_lag is not None:
             cmd.extend(["--incremental_safety_lag", str(params.incremental_safety_lag)])
+        for spec in params.incremental_partition_config or []:
+            cmd.extend(["--incremental_partition_config", spec])
+        for option in ("safety_lag", "tz_column", "tz_value"):
+            value = getattr(params, f"incremental_partition_{option}")
+            if value is not None:
+                cmd.extend([f"--incremental_partition_{option}", str(value)])
 
         # Storage
         if params.output_dir:
@@ -431,6 +442,19 @@ class CommandBuilder(BaseCommandBuilder):
         cmd.extend(self._build_common_options(params))
         return cmd
 
+    def _build_sync_reset_partition(
+        self, params: SyncResetPartitionParams
+    ) -> List[str]:
+        """Build sync[reset_partition] command."""
+        cmd = [str(self.binary_path), "sync[reset_partition]"]
+        cmd.extend(["--sync_id", params.sync_id, "--table", params.table])
+        if params.all_partitions:
+            cmd.append("--all_partitions")
+        else:
+            cmd.extend(["--partition_values", params.partition_values])
+        cmd.extend(self._build_global_options(params))
+        return cmd
+
     def _build_run(self, params: RunParams) -> List[str]:
         """Build run command."""
         cmd = [str(self.binary_path), "run"]
@@ -543,6 +567,7 @@ def get_supported_capabilities() -> Dict[str, Any]:
             "sync --resume": "Finish an incomplete run (--force, 0.7.0+: a run left 'running' by a process that is gone)",
             "sync[export]": "Execute export step only",
             "sync[publish]": "Execute publish step only",
+            "sync[reset_partition]": "Mark tags of a partition-level table for reload by the next sync (0.7.1+)",
             "run": "Legacy YAML-driven execution (0.4.0+ prefers config create + sync)",
             "status": "Query sync/run status",
             "cleanup": "Remove orphaned or stale runs",

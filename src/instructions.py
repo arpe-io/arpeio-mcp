@@ -337,9 +337,6 @@ Use 0.6.8+ for incremental `append`, `upsert` or `delete_insert` into Snowflake.
 
 ## LakeXpress 0.7 notes
 
-0.7.1 is not released yet: the latest release is 0.7.0. Points marked 0.7.1+ \
-need a build of that version.
-
 - **Per-table publish on Snowflake** (0.7.0+): `sync` publishes each table as \
 soon as its export completes, and moves its watermark right after. \
 `publish_n_jobs` on `config_create` (1 to 256, default `n_jobs`) sets how many \
@@ -369,6 +366,17 @@ run, so do not publish incremental tables there with an older version. A \
 Databricks external table still shows the last run only. A Redshift external \
 table reads the whole folder of the table: after a watermark reset, delete the \
 folders of the earlier baseline, or the publish is refused.
+- **Partition-level sync** (0.7.1+): `incremental_partition_config` on \
+`config_create` keeps one watermark per value of a column, for tables that hold \
+many tags (historian `History` tables). A new tag gets its first load while the \
+others go on. SQL Server source only; publish to Snowflake only, or files only \
+(exit 10 otherwise). `incremental_partition_tz_value` must match the times in \
+the watermark column: ask the user. Late, changed or deleted rows are seen only \
+by a reload: `sync_reset_partition`, then `sync`. After the Snowflake table was \
+dropped, reload with `all_partitions`. One sync per Snowflake table and per \
+`sub_path`. To S3, `fastbcp_p` 4 was 2.7 times faster than 1 with 250 tags; to a \
+local disk with many small tags keep 1. After a kill, check that no LakeXpress \
+or FastBCP process is left before `resume` with `force` and the `run_id`.
 - **Oracle `ORA_ROWSCN`** (0.7.1+): the upper bound of an incremental table on \
 `ORA_ROWSCN` is the current SCN, read once per run, instead of \
 `MAX(ORA_ROWSCN)`, which scans the table. The source user needs `SELECT` on \
