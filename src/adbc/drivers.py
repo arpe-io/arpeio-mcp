@@ -139,6 +139,20 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         fastbcp_type="adbc_db2",
         fastbcp_min_version="1.7",
     ),
+    "arpeinformix": AdbcDriver(
+        name="ArpeInformix",
+        database="IBM Informix",
+        also_covers="Informix 12.10, 14.10 and 15",
+        load_name="arpeinformix",
+        version="0.2.10",
+        protocol=(
+            "Native DRDA over TCP/TLS; no Informix Client SDK, no ODBC, no JDBC. Needs a DRDA listener "
+            "(drsoctcp, port 9089 by convention) and a logged database"
+        ),
+        authentication="User / password (encrypted logon negotiated), PAM in password mode, trusted connections",
+        uri_example="informix://informix:<pw>@ifx.example.com:9090/stores?sslmode=verify-full",
+        docs_slug="arpeinformix",
+    ),
 }
 
 # Announced on the docs site, not downloadable yet.
