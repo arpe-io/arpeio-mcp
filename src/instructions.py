@@ -10,8 +10,8 @@ arpeio-mcp provides four high-performance data tools for database export, \
 transfer, lake pipelines, and cross-platform migration. Each tool wraps a \
 native CLI binary with parallel execution support. It also documents the \
 Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, \
-ArpeTeradata, ArpeDb2), the native drivers behind the `adbc_*` \
-connection types of FastBCP and FastTransfer.
+ArpeTeradata, ArpeDb2, ArpeInformix), the native drivers behind the `adbc_*` \
+connection types of FastBCP and FastTransfer (which have none for Informix).
 
 ## Tool Selection
 
@@ -100,6 +100,7 @@ from any ADBC driver manager.
 | **ArpeNetezza** | IBM Netezza / Cloud NPS | `arpenz` | 0.3.11 | `adbc_netezza` |
 | **ArpeTeradata** | Teradata | `arpeteradata` | 0.3.8 | `adbc_teradata` |
 | **ArpeDb2** | IBM Db2 (LUW, Db2 for i) | `arpedb2` | 0.4.2 | `adbc_db2` |
+| **ArpeInformix** | IBM Informix 12.10, 14.10, 15 | `arpeinformix` | 0.2.10 | - |
 
 Call `adbc_info` for \
 URIs, install commands and licence setup, and `arpe_release_notes` with the \

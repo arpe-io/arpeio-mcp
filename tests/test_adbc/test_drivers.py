@@ -25,6 +25,7 @@ class TestRegistry:
             "ArpeNetezza": "0.3.11",
             "ArpeTeradata": "0.3.8",
             "ArpeDb2": "0.4.2",
+            "ArpeInformix": "0.2.10",
         }
 
     def test_netezza_load_name_differs_from_docs_slug(self):
@@ -58,6 +59,15 @@ class TestRegistry:
         assert drv.docs_url.endswith("/drivers/arpedb2/")
         assert find_driver("adbc_db2") is drv
         assert driver_for_fastbcp_type("adbc_db2") is drv
+
+    def test_find_driver_informix(self):
+        drv = find_driver("ArpeInformix")
+        assert drv is ADBC_DRIVERS["arpeinformix"]
+        assert drv.option_prefix == "adbc.arpeinformix."
+        assert drv.docs_url.endswith("/drivers/arpeinformix/")
+        # No FastBCP connection type reads through it.
+        assert drv.fastbcp_type is None
+        assert drv.fastbcp_min_version is None
 
     def test_capabilities(self):
         caps = get_supported_capabilities()
@@ -99,6 +109,16 @@ class TestAdbcInfoTool:
         assert "arpedb2" in content[0].text
         assert "`adbc_db2` (FastBCP 1.7+)" in content[0].text
         assert structured["drivers"][0]["fastbcp_type"] == "adbc_db2"
+
+    @pytest.mark.asyncio
+    async def test_informix_driver_without_fastbcp_type(self):
+        content, structured = await self.handler("adbc_info", {"driver": "arpeinformix"})
+        text = content[0].text
+        assert structured["status"] == "ok"
+        assert "v0.2.10" in text and 'driver="arpeinformix"' in text
+        assert "sh -s -- arpeinformix --license" in structured["install"]["linux"]
+        assert "**FastBCP**" not in text
+        assert structured["drivers"][0]["fastbcp_type"] is None
 
     @pytest.mark.asyncio
     async def test_unknown_driver(self):

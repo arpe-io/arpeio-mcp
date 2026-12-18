@@ -8,7 +8,7 @@ A Model Context Protocol (MCP) server that exposes all Arpe.io data tools:
 - LakeXpress: Automated database-to-cloud data pipeline as Parquet
 - MigratorXpress: Cross-platform database migration with parallel transfer
 - Arpe ADBC drivers: ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza,
-  ArpeTeradata and ArpeDb2 (reference information; the drivers are libraries, not CLIs)
+  ArpeTeradata, ArpeDb2 and ArpeInformix (reference information; the drivers are libraries, not CLIs)
 """
 
 import os
@@ -224,7 +224,7 @@ all_tools.append(
             "Return release-notes chunks for any Arpe.io product. "
             "Pass `product` to select which tool and optionally `version` to filter "
             "to a specific release. ADBC drivers are selected by load name "
-            "(arpemssql, arpepgsql, arpeoracle, arpenz, arpeteradata, arpedb2) and return "
+            "(arpemssql, arpepgsql, arpeoracle, arpenz, arpeteradata, arpedb2, arpeinformix) and return "
             "their \"What's new\" history. Read-only; queries the local docs cache."
         ),
         annotations=ToolAnnotations(
@@ -262,7 +262,8 @@ all_tools.append(
                     "description": (
                         "Which product's release notes to retrieve. ADBC drivers use their load name: "
                         "arpemssql (ArpeMSSQL), arpepgsql (ArpePGSQL), arpeoracle (ArpeOracle), "
-                        "arpenz (ArpeNetezza), arpeteradata (ArpeTeradata), arpedb2 (ArpeDb2)."
+                        "arpenz (ArpeNetezza), arpeteradata (ArpeTeradata), arpedb2 (ArpeDb2), "
+                        "arpeinformix (ArpeInformix)."
                     ),
                 },
                 "version": {
@@ -470,7 +471,7 @@ _RESOURCES = [
     Resource(
         uri=f"{_RESOURCE_BASE}/adbc-drivers",
         name="Arpe ADBC Drivers",
-        description="ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata and ArpeDb2: versions, load names, URIs and FastBCP connection types",
+        description="ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2 and ArpeInformix: versions, load names, URIs and FastBCP connection types",
         mimeType="application/json",
     ),
 ]
@@ -656,9 +657,9 @@ async def handle_arpe_quick_start(arguments: dict) -> list[TextContent]:
         },
         "adbc": {
             "name": "Arpe ADBC drivers",
-            "purpose": "Native ADBC drivers returning Apache Arrow: ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2",
-            "when": "Read or bulk-load SQL Server, PostgreSQL, Oracle, Netezza, Teradata or Db2 as Arrow from your own code (Python, C/C++, C#, Go, Java, R, Rust)",
-            "warning": "To export tables to Parquet files without writing code, FastBCP's adbc_* connection types already use these drivers.",
+            "purpose": "Native ADBC drivers returning Apache Arrow: ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2, ArpeInformix",
+            "when": "Read or bulk-load SQL Server, PostgreSQL, Oracle, Netezza, Teradata, Db2 or Informix as Arrow from your own code (Python, C/C++, C#, Go, Java, R, Rust)",
+            "warning": "To export tables to Parquet files without writing code, FastBCP's adbc_* connection types already use these drivers (not for Informix).",
             "params": "driver (load name), connection URI or options, Arpeio licence",
             "steps": [
                 "1. `adbc_info` — list the drivers, then call it with `driver` for the URI, install command and licence setup",
@@ -682,7 +683,8 @@ async def handle_arpe_quick_start(arguments: dict) -> list[TextContent]:
                            "cross-platform", "ddl", "translate schema", "copy constraints",
                            "primary key", "foreign key"],
         "adbc": ["adbc", "arrow", "driver", "dataframe", "pandas", "polars", "python",
-                 "arpemssql", "arpepgsql", "arpeoracle", "arpenetezza", "arpenz", "arpeteradata", "arpedb2", "db2"],
+                 "arpemssql", "arpepgsql", "arpeoracle", "arpenetezza", "arpenz", "arpeteradata", "arpedb2", "db2",
+                 "arpeinformix", "informix"],
     }
 
     def _detect_product(text: str) -> str | None:

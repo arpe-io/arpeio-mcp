@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **ArpeInformix** (`arpeinformix`), the ADBC driver for IBM Informix 12.10, 14.10 and 15, at 0.2.10: `adbc_info`, `arpe_release_notes` and the documentation search know it. FastBCP and FastTransfer have no connection type for it, so its record has no FastBCP type.
+
 ## [0.3.18] - 2026-12-16
 
 ### Added
