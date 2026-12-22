@@ -102,9 +102,9 @@ def _warnings(params, version):
 
 
 class TestRegistry:
-    def test_latest_is_181(self):
-        latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.8.1.0"
+    def test_181_is_registered(self):
+        """1.8.1 was the latest known version until 1.9.0 (see test_v190)."""
+        assert "1.8.1.0" in VERSION_REGISTRY
 
     def test_no_entry_for_versions_that_were_never_released(self):
         assert "1.7.6.0" not in VERSION_REGISTRY

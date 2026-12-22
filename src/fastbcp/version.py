@@ -13,10 +13,13 @@ from src.base.secret_references import is_secret_reference, secret_references
 
 from .validators import (
     BACKUP_TYPES,
+    DBPARTITION_FALLBACK_SOURCES,
+    backup_events_table,
     backup_database_entries,
     backup_driver_option,
     backup_driver_option_text,
     has_backup_paths,
+    has_log_events_where,
     names_log_backups,
 )
 
@@ -57,6 +60,18 @@ class VersionCapabilities:
     supports_tls_profiles: bool = False
     # --merge true stops the run for .parquet, .json and .xlsx outputs (1.8.1+)
     refuses_merge_parquet_json_xlsx: bool = False
+    # Random and RangeId send the rows with a NULL key to the first chunk, and
+    # Random keeps the rows with a negative key; both were lost before (1.9.0+)
+    parallel_keys_keep_null_rows: bool = False
+    # Random on SAP HANA and Ntile on MySQL work; they failed before (1.9.0+)
+    supports_random_hana_ntile_mysql: bool = False
+    # odbc on an Informix server: Informix dialect for the query and the parallel
+    # methods, Patch2=15 with IBM's Db2 ODBC/CLI driver (1.9.0+)
+    supports_odbc_informix: bool = False
+    # backup_mssql log events: a WHERE on arpemsbackup.log_events applied in the
+    # driver, arpemsbackup.log_events_summary, the events read with .trn files
+    # (ArpeMSBackup 0.11+, FastBCP 1.9.0+)
+    supports_backup_mssql_log_events_filter: bool = False
 
 
 # First FastBCP release accepting each ADBC connection type
@@ -67,6 +82,7 @@ ADBC_MIN_VERSIONS: Dict[str, str] = {
     "adbc_netezza": "1.3.0.0",
     "adbc_teradata": "1.4.0.0",
     "adbc_db2": "1.7.0.0",
+    "adbc_informix": "1.9.0.0",
 }
 
 # First FastBCP release accepting each backup connection type
@@ -698,6 +714,21 @@ VERSION_REGISTRY["1.8.1.0"] = _extends(
     refuses_merge_parquet_json_xlsx=True,
 )
 
+# 1.9.0 (1.8.2 was release candidates only): IBM Informix (adbc_informix,
+# ArpeInformix 0.3.1; parquet only, no Physical, DBPartition falls back to None),
+# odbc on an Informix server, Random / RangeId keep the rows with a NULL key,
+# Random on SAP HANA and Ntile on MySQL, SAP HANA decimals, the backup_mssql log
+# events with a WHERE and their summary (ArpeMSBackup 0.13.0). No new
+# command-line option.
+VERSION_REGISTRY["1.9.0.0"] = _extends(
+    VERSION_REGISTRY["1.8.1.0"],
+    ["adbc_informix"],
+    parallel_keys_keep_null_rows=True,
+    supports_random_hana_ntile_mysql=True,
+    supports_odbc_informix=True,
+    supports_backup_mssql_log_events_filter=True,
+)
+
 # Output extensions FastBCP 1.8.1+ never merges
 UNMERGED_EXTENSIONS = frozenset(["parquet", "json", "xlsx"])
 
@@ -747,6 +778,7 @@ def check_version_compatibility(
     if source_type == "backup_mssql" and source_type in capabilities.source_types:
         warnings.extend(_backup_mssql_log_warnings(source, capabilities, ver_str))
         warnings.extend(_point_in_time_warnings(source, capabilities, ver_str))
+        warnings.extend(_log_events_warnings(source, capabilities, ver_str))
     elif source_type and source_type not in BACKUP_TYPES:
         point = asof_point(source.get("query"))
         if point:
@@ -771,6 +803,13 @@ def check_version_compatibility(
             f"but detected version is {ver_str}. Use the engine-specific method "
             f"(Ctid, Rowid, Physloc or NZDataSlice) instead"
         )
+    if method == "DBPartition" and source_type in DBPARTITION_FALLBACK_SOURCES:
+        warnings.append(
+            f"Parallel method 'DBPartition' is not available with '{source_type}': "
+            f"FastBCP warns and falls back to method None (one stream). Use RangeId, "
+            f"Ntile, Random, DataDriven or Timepartition to read it in parallel"
+        )
+    warnings.extend(_parallel_key_warnings(method, source_type, capabilities, ver_str))
     if (
         method in DEPRECATED_PHYSICAL_METHODS
         and "Physical" in capabilities.parallelism_methods
@@ -781,6 +820,56 @@ def check_version_compatibility(
             f"strategy from the connection type"
         )
 
+    return warnings
+
+
+def _parallel_key_warnings(method, source_type: str, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """Random / RangeId rows lost, Random on SAP HANA and Ntile on MySQL failing,
+    before FastBCP 1.9.0."""
+    warnings = []
+    if method in ("Random", "RangeId") and not capabilities.parallel_keys_keep_null_rows:
+        lost = "a NULL key" + (" or a negative key" if method == "Random" else "")
+        warnings.append(
+            f"FastBCP before 1.9.0 (detected version is {ver_str}) leaves out the rows with "
+            f"{lost} with the {method} method, with no error: upgrade, use Ntile, or make "
+            f"sure the key has no such value"
+        )
+    if not capabilities.supports_random_hana_ntile_mysql:
+        if method == "Random" and source_type == "hana":
+            warnings.append(
+                f"The Random method fails on SAP HANA before FastBCP 1.9.0 (detected version "
+                f"is {ver_str}): HANA has no % operator. Use Ntile, RangeId or DataDriven"
+            )
+        if method == "Ntile" and source_type == "mysql":
+            warnings.append(
+                f"The Ntile method fails on MySQL before FastBCP 1.9.0 (detected version is "
+                f"{ver_str}). Use RangeId, Random or DataDriven"
+            )
+    return warnings
+
+
+def _log_events_warnings(source: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
+    """The log events of backup_mssql: WHERE, summary and .trn files (1.9.0+)."""
+    query = source.get("query")
+    table = backup_events_table(query)
+    if not table or capabilities.supports_backup_mssql_log_events_filter:
+        return []
+    if table == "log_events_summary":
+        return [
+            f"arpemsbackup.log_events_summary requires FastBCP 1.9.0.0+ (ArpeMSBackup "
+            f"0.11+), but detected version is {ver_str}"
+        ]
+    warnings = []
+    if has_log_events_where(query):
+        warnings.append(
+            f"A WHERE on arpemsbackup.log_events requires FastBCP 1.9.0.0+ (applied in "
+            f"the driver), but detected version is {ver_str}: export the events without it"
+        )
+    if names_log_backups(source.get("database")):
+        warnings.append(
+            f"arpemsbackup.log_events with log backups (.trn) in --database requires "
+            f"FastBCP 1.9.0.0+, but detected version is {ver_str}"
+        )
     return warnings
 
 

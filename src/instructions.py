@@ -11,7 +11,8 @@ transfer, lake pipelines, and cross-platform migration. Each tool wraps a \
 native CLI binary with parallel execution support. It also documents the \
 Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, \
 ArpeTeradata, ArpeDb2, ArpeInformix), the native drivers behind the `adbc_*` \
-connection types of FastBCP and FastTransfer (which have none for Informix).
+connection types of FastBCP and FastTransfer (for Informix, FastBCP has \
+`adbc_informix` since 1.9.0; FastTransfer has none).
 
 ## Tool Selection
 
@@ -19,7 +20,7 @@ Choose the right tool based on what the user wants to accomplish:
 
 | Goal | Tool | Notes |
 |------|------|-------|
-| Export DB table/query to files (CSV, Parquet, JSON, etc.) | **FastBCP** | Outputs to local disk or cloud storage (S3, Azure, GCS, OneLake); reads SQL Server / Oracle RMAN backup files; 1.8.1+ reads passwords from secret stores |
+| Export DB table/query to files (CSV, Parquet, JSON, etc.) | **FastBCP** | Outputs to local disk or cloud storage (S3, Azure, GCS, OneLake); reads SQL Server / Oracle RMAN backup files; 1.8.1+ reads passwords from secret stores; 1.9.0+ reads IBM Informix (`adbc_informix`) |
 | Transfer data from one database to another | **FastTransfer** | Direct DB-to-DB, no intermediate files; 1.1+ can create the target table and read SQL Server / Oracle RMAN backup files; 1.2+ reads passwords from secret stores |
 | Pipeline from DB to a cloud lakehouse as Parquet | **LakeXpress** | Targets: Snowflake, Databricks, Fabric, BigQuery, Redshift, MotherDuck, Glue, DuckLake |
 | Migrate schema + data across database platforms | **MigratorXpress** | Handles DDL translation, PK/FK/AK copy, and parallel data transfer |
@@ -100,7 +101,7 @@ from any ADBC driver manager.
 | **ArpeNetezza** | IBM Netezza / Cloud NPS | `arpenz` | 0.4.2 | `adbc_netezza` |
 | **ArpeTeradata** | Teradata | `arpeteradata` | 0.4.2 | `adbc_teradata` |
 | **ArpeDb2** | IBM Db2 (LUW, Db2 for i) | `arpedb2` | 0.4.10 | `adbc_db2` |
-| **ArpeInformix** | IBM Informix 12.10, 14.10, 15 | `arpeinformix` | 0.3.1 | - |
+| **ArpeInformix** | IBM Informix 12.10, 14.10, 15 | `arpeinformix` | 0.3.1 | `adbc_informix` |
 
 Call `adbc_info` for \
 URIs, install commands and licence setup, and `arpe_release_notes` with the \
@@ -111,15 +112,19 @@ load name for a driver's release history. Docs: https://adbc-drivers-docs.arpe.i
 FastBCP 1.x adds ADBC connection types that read through the Arpe ADBC \
 drivers: `adbc_mssql` (ArpeMSSQL, 1.0+), `adbc_pgsql` (ArpePGSQL, 1.1+), \
 `adbc_oracle` (ArpeOracle, 1.2+), `adbc_netezza` (ArpeNetezza, 1.3+), \
-`adbc_teradata` (ArpeTeradata, 1.4+) and `adbc_db2` (ArpeDb2, 1.7+, IBM Db2 \
-with no IBM client). They only write **Parquet** \
+`adbc_teradata` (ArpeTeradata, 1.4+), `adbc_db2` (ArpeDb2, 1.7+, IBM Db2 \
+with no IBM client) and `adbc_informix` (ArpeInformix, 1.9+, IBM Informix with \
+no Informix client). They only write **Parquet** \
 output; use the native type (`mssql`, `pgsql`, `oraodp`, `nzsql`, `teradata`) \
 for CSV, JSON and the other formats. Parallelism methods follow the native type \
-(Physical on SQL Server, PostgreSQL, Oracle and Netezza; no Physical on Teradata \
-or Db2). `adbc_db2` takes `host[:port]` (port 50000 by default) and requires the \
+(Physical on SQL Server, PostgreSQL, Oracle and Netezza; no Physical on Teradata, \
+Db2 or Informix). `adbc_db2` takes `host[:port]` (port 50000 by default) and requires the \
 database name; it offers None, Random, DataDriven, RangeId, Ntile, Timepartition \
-and DBPartition (range-partitioned Db2 for LUW tables). `adbc_teradata` and \
-`adbc_db2` refuse trusted authentication.
+and DBPartition (range-partitioned Db2 for LUW tables). `adbc_informix` takes \
+`host[:port]` of the DRDA listener (port 9089 by default) and requires the \
+database name; it offers None, Random, DataDriven, RangeId, Ntile and \
+Timepartition (DBPartition falls back to None with a warning). `adbc_teradata`, \
+`adbc_db2` and `adbc_informix` refuse trusted authentication.
 
 ## FastBCP backup connection types
 
@@ -213,6 +218,69 @@ the run with a suggestion.
 0.5.4, ArpeNetezza 0.4.0, ArpeTeradata 0.4.4, ArpeDb2 0.4.9, ArpeMSBackup \
 0.10.1, ArpeOraBackup 0.4.1. ArpePGSQL 0.6.0 refuses an unknown connection \
 option; ArpeNetezza 0.4.0 checks the host name with `verify-full`.
+
+## FastBCP 1.9 notes
+
+1.9.0 follows 1.8.1 (1.8.2 was release candidates only). It adds no \
+command-line option: `--connectiontype` gains the value `adbc_informix`.
+
+- **IBM Informix** (`adbc_informix`, 1.9.0+): the embedded ArpeInformix ADBC \
+driver (native DRDA, no Informix client) for both the metadata and the data \
+steps; Informix 12.10, 14.10 and 15; Windows x64 and Linux x64. Parquet only. \
+`server` is `host[:port]` of the DRDA listener (`drsoctcp` in `sqlhosts`, port \
+9089 by default), not the SQLI one (9088 by convention); `database` is required \
+(logged or not). `user` / `password` only, no trusted authentication. TLS is off \
+by default and implicit, on a `drsocssl` listener of its own: \
+`SSL Mode=verify-full;SSL Root Cert=/path/ca.pem` (or \
+`adbc.arpeinformix.sslmode`) in `connect_string`; `FASTBCP_SOURCE_STRICT_SECURITY` \
+applies, and a strict profile needs a `drsocssl` listener. Methods None, \
+Random, DataDriven, RangeId, Ntile and Timepartition; Physical is refused, \
+DBPartition falls back to None with a warning. The query may use \
+`SELECT [SKIP n] [FIRST n | LIMIT n]` (with a parallel method the limit applies \
+to each chunk); `FOR READ ONLY` / `FOR UPDATE` are refused. A query reading an \
+`INTERVAL` next to a `CLOB`, `BLOB`, `JSON` or `BSON` column gets whole \
+intervals, but the server may run it twice. Example: `FastBCP -C adbc_informix \
+-S ifxhost:9089 -I stores -U informix -X <pw> -s informix -T orders \
+-o orders.parquet -D /out -m RangeId -c o_orderkey -p 8`.
+- **`odbc` on an Informix server** (1.9.0+): when the ODBC driver reports an \
+Informix DBMS (IBM's Db2 ODBC/CLI driver reports `IDS/...`), FastBCP parses the \
+query with its Informix dialect (`SELECT FIRST` / `SKIP` / `LIMIT`), writes \
+Informix SQL for the parallel methods (Random and Ntile failed before), adds \
+`Patch2=15` to the connection string with IBM's driver (else DECIMAL and MONEY \
+values are read multiplied by 10^scale on a Windows whose decimal separator is \
+`,`), and writes the table name unquoted. Every `odbc` source still writes \
+`DATE` as Parquet `TIMESTAMP`. Recommend `adbc_informix` for Informix: no \
+client, and about 4x faster than ODBC in a local benchmark.
+- **Random and RangeId** (1.9.0+): the key must be an integer column or \
+expression; rows with a NULL key go to the first chunk, and Random keeps rows \
+with a negative key (both were lost before, with no error); a key with a \
+fractional part is warned about. Random works on SAP HANA and Ntile on MySQL \
+(both failed before). Oracle: a query with a table alias works; Physical \
+(Rowid) reads subpartitioned, index-organized and clustered tables and empty \
+tables without extent.
+- **SAP HANA decimals** (1.9.0+): `SMALLDECIMAL` and `DECIMAL` without precision \
+keep their decimals, as Parquet `decimal(38,18)` (they were written as whole \
+numbers); more than about 20 digits before the point fails the export, digits \
+past the 18th decimal place are lost. A true `DECIMAL(p,0)` keeps its type.
+- **`backup_mssql` log events** (ArpeMSBackup 0.13.0): \
+`SELECT * FROM arpemsbackup.log_events` gives one row per event read from the \
+log (DELETE, TRUNCATE, ...). From 1.9.0 the events are streamed, read with \
+`.trn` files in `database` too, and filtered by a `WHERE` applied in the driver \
+(the only backup query with one): `commit_time` (`=`, `>`, `>=`, `<`, `<=`, \
+`BETWEEN 'a' AND 'b'`), `action`, `schema_name`, `table_name`, `object_id` \
+(`=` or `IN`), joined by `AND`; any other `WHERE` is refused. \
+`arpemsbackup.log_events_summary` (1.9.0+) counts them by time bucket \
+(`adbc.arpemsbackup.events_bucket_seconds`, 60 by default), action and table. \
+Log backups of a TDE database taken `WITH COMPRESSION` are read with the \
+certificate's private key, and log backups `WITH ENCRYPTION` are read.
+- **Security**: a crafted `config_file` YAML is refused with an error (it \
+crashed the process before); one shared OpenSSL 3.5.10 for the Arpe drivers.
+- **Bundled drivers in 1.9.0**: ArpeMSSQL 0.8.11, ArpePGSQL 0.6.2, ArpeOracle \
+0.5.5, ArpeNetezza 0.4.2, ArpeDb2 0.4.10, ArpeInformix 0.3.1, ArpeTeradata \
+0.4.5, ArpeMSBackup 0.13.0, ArpeOraBackup 0.4.2.
+- **Open in 1.9.0**: a parallel method that rewrites the query drops Oracle \
+`CONNECT BY` / `START WITH`, Teradata `QUALIFY` and `WINDOW` (different rows, \
+or a failure for `WINDOW`; method None is not affected).
 
 ## LakeXpress 0.4.0+ notes
 

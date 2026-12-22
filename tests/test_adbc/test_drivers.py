@@ -65,9 +65,11 @@ class TestRegistry:
         assert drv is ADBC_DRIVERS["arpeinformix"]
         assert drv.option_prefix == "adbc.arpeinformix."
         assert drv.docs_url.endswith("/drivers/arpeinformix/")
-        # No FastBCP connection type reads through it.
-        assert drv.fastbcp_type is None
-        assert drv.fastbcp_min_version is None
+        # FastBCP 1.9.0 reads Informix through it with adbc_informix.
+        assert drv.fastbcp_type == "adbc_informix"
+        assert drv.fastbcp_min_version == "1.9"
+        assert find_driver("adbc_informix") is drv
+        assert driver_for_fastbcp_type("adbc_informix") is drv
 
     def test_capabilities(self):
         caps = get_supported_capabilities()
@@ -111,14 +113,14 @@ class TestAdbcInfoTool:
         assert structured["drivers"][0]["fastbcp_type"] == "adbc_db2"
 
     @pytest.mark.asyncio
-    async def test_informix_driver_without_fastbcp_type(self):
+    async def test_informix_driver(self):
         content, structured = await self.handler("adbc_info", {"driver": "arpeinformix"})
         text = content[0].text
         assert structured["status"] == "ok"
         assert "v0.3.1" in text and 'driver="arpeinformix"' in text
         assert "sh -s -- arpeinformix --license" in structured["install"]["linux"]
-        assert "**FastBCP**" not in text
-        assert structured["drivers"][0]["fastbcp_type"] is None
+        assert "`adbc_informix` (FastBCP 1.9+)" in text
+        assert structured["drivers"][0]["fastbcp_type"] == "adbc_informix"
 
     @pytest.mark.asyncio
     async def test_unknown_driver(self):

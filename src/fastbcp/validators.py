@@ -58,6 +58,7 @@ class SourceConnectionType(CaseInsensitiveEnum):
     ADBC_NETEZZA = "adbc_netezza"  # 1.3+, ArpeNetezza
     ADBC_TERADATA = "adbc_teradata"  # 1.4+, ArpeTeradata
     ADBC_DB2 = "adbc_db2"  # 1.7+, ArpeDb2 (no native counterpart)
+    ADBC_INFORMIX = "adbc_informix"  # 1.9+, ArpeInformix (no native counterpart)
     # Backup files read without restoring them (embedded ADBC drivers).
     # Parquet output only, parallel methods None and Physical (Pages).
     BACKUP_MSSQL = "backup_mssql"  # 1.5+, SQL Server .bak files (ArpeMSBackup)
@@ -76,7 +77,7 @@ ADBC_NATIVE_TYPES = {
 }
 
 # Every ADBC connection type, including those without a native counterpart
-ADBC_TYPES = frozenset([*ADBC_NATIVE_TYPES, "adbc_db2"])
+ADBC_TYPES = frozenset([*ADBC_NATIVE_TYPES, "adbc_db2", "adbc_informix"])
 
 # Backup connection types: --server is the directory of the backup files and
 # --database names the files (names or patterns separated by ';').
@@ -87,7 +88,10 @@ PARQUET_ONLY_TYPES = ADBC_TYPES | BACKUP_TYPES
 
 # ADBC types that refuse trusted authentication (-A): FastBCP stops with
 # "-C <type> does not support trusted (-A) authentication: give -U and -X".
-NO_TRUSTED_AUTH_TYPES = frozenset(["adbc_teradata", "adbc_db2"])
+NO_TRUSTED_AUTH_TYPES = frozenset(["adbc_teradata", "adbc_db2", "adbc_informix"])
+
+# ADBC types that need the database name in -I / --sourcedatabase
+DATABASE_REQUIRED_TYPES = frozenset(["adbc_db2", "adbc_informix"])
 
 # Parallel methods accepted by the backup connection types; FastBCP stops on
 # any other with "<method> method is not available with connection type ...".
@@ -115,6 +119,10 @@ DBPARTITION_SOURCES = frozenset(
     ["mssql", "msoledbsql", "pgsql", "pgcopy", "oraodp", "mysql", "teradata", "adbc_db2"]
 )
 
+# Sources where FastBCP accepts DBPartition but reads no partitions: it warns and
+# falls back to method None (adbc_informix, 1.9+).
+DBPARTITION_FALLBACK_SOURCES = frozenset(["adbc_informix"])
+
 # --query accepted by the backup connection types (no WHERE, JOIN or other
 # clause): SELECT * | col1, col2, ... FROM [schema.]table for backup_mssql,
 # FROM [[container.]owner.]table for backup_rman.
@@ -126,6 +134,49 @@ def _backup_query_re(max_qualifiers: int) -> "re.Pattern[str]":
         rf"^\s*SELECT\s+(?:\*|{_IDENT}(?:\s*,\s*{_IDENT})*)\s+FROM\s+"
         rf"{_IDENT}(?:\s*\.\s*{_IDENT}){{0,{max_qualifiers}}}\s*;?\s*$",
         re.IGNORECASE | re.DOTALL,
+    )
+
+
+# The log events of backup_mssql, read through the driver's virtual tables
+# (arpemsbackup.log_events, and from FastBCP 1.9.0 / ArpeMSBackup 0.11+
+# arpemsbackup.log_events_summary). From 1.9.0, log_events also takes a WHERE
+# applied in the driver: the only backup query with a WHERE.
+_EVENTS_TABLE_RE = re.compile(
+    r"\bFROM\s+arpemsbackup\s*\.\s*(log_events_summary|log_events)\b", re.IGNORECASE
+)
+_EVENT_LITERAL = r"(?:'[^']*'|-?\d+)"
+_EVENT_CONDITION = (
+    rf"(?:commit_time\s*(?:>=|<=|=|>|<)\s*{_EVENT_LITERAL}"
+    rf"|commit_time\s+BETWEEN\s+{_EVENT_LITERAL}\s+AND\s+{_EVENT_LITERAL}"
+    rf"|(?:action|schema_name|table_name|object_id)\s*"
+    rf"(?:=\s*{_EVENT_LITERAL}|IN\s*\(\s*{_EVENT_LITERAL}(?:\s*,\s*{_EVENT_LITERAL})*\s*\)))"
+)
+LOG_EVENTS_WHERE_FORM = (
+    "SELECT * | col1, col2, ... FROM arpemsbackup.log_events WHERE <condition> [AND <condition> ...], "
+    "a condition being commit_time =, >, >=, <, <= '<time>', commit_time BETWEEN 'a' AND 'b', or "
+    "action, schema_name, table_name, object_id = <value> or IN (<values>)"
+)
+_LOG_EVENTS_WHERE_RE = re.compile(
+    rf"^\s*SELECT\s+(?:\*|{_IDENT}(?:\s*,\s*{_IDENT})*)\s+FROM\s+arpemsbackup\s*\.\s*log_events"
+    rf"\s+WHERE\s+{_EVENT_CONDITION}(?:\s+AND\s+{_EVENT_CONDITION})*\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def backup_events_table(query: Optional[str]) -> Optional[str]:
+    """'log_events' or 'log_events_summary' when a backup_mssql query reads the
+    log events (FROM arpemsbackup.<table>), else None."""
+    if not isinstance(query, str):
+        return None
+    match = _EVENTS_TABLE_RE.search(query)
+    return match.group(1).lower() if match else None
+
+
+def has_log_events_where(query: Optional[str]) -> bool:
+    """Whether a backup_mssql query filters arpemsbackup.log_events with a WHERE (1.9.0+)."""
+    return (
+        backup_events_table(query) == "log_events"
+        and re.search(r"\bWHERE\b", query, re.IGNORECASE) is not None
     )
 
 
@@ -318,9 +369,9 @@ class SourceConnectionConfig(BaseModel):
                 f"-C {source_type} does not support trusted (-A) authentication: "
                 f"give -U and -X (user and password)"
             )
-        if source_type == "adbc_db2" and not self.database.strip():
+        if source_type in DATABASE_REQUIRED_TYPES and not self.database.strip():
             raise ValueError(
-                "-C adbc_db2 needs the database name (-I / --sourcedatabase)"
+                f"-C {source_type} needs the database name (-I / --sourcedatabase)"
             )
         if source_type in BACKUP_TYPES:
             # No database login: trusted_auth (both types) and user / password (backup_rman) are
@@ -570,6 +621,11 @@ class ExportRequest(BaseModel):
                     ", or the 'odbc' connection type with IBM's Db2 ODBC driver "
                     "for other formats"
                 )
+            elif source_type == "adbc_informix":
+                alternative = (
+                    ", or the 'odbc' connection type with an ODBC driver for Informix "
+                    "(FastBCP 1.9+ writes Informix SQL for it) for other formats"
+                )
             else:
                 alternative = ""
             raise ValueError(
@@ -597,7 +653,14 @@ class ExportRequest(BaseModel):
             if point:
                 self._check_point_in_time(source_type, point)
             pattern, form = BACKUP_QUERY_FORMS[source_type]
-            if not pattern.match(query):
+            if source_type == "backup_mssql" and has_log_events_where(query):
+                # The one backup query with a WHERE (1.9.0+), in the form the driver takes
+                if not _LOG_EVENTS_WHERE_RE.match(query):
+                    raise ValueError(
+                        f"With backup_mssql, a WHERE is read on arpemsbackup.log_events only, "
+                        f"in the form {LOG_EVENTS_WHERE_FORM}; the driver refuses any other"
+                    )
+            elif not pattern.match(query):
                 raise ValueError(
                     f"With {source_type}, 'query' is limited to {form} "
                     f"(no WHERE, JOIN or other clause); give 'schema' and 'table' "
@@ -676,7 +739,10 @@ class ExportRequest(BaseModel):
 
         # DBPartition reads the native partitions of a table
         if method == ParallelismMethod.DB_PARTITION:
-            if source_type not in DBPARTITION_SOURCES:
+            if (
+                source_type not in DBPARTITION_SOURCES
+                and source_type not in DBPARTITION_FALLBACK_SOURCES
+            ):
                 raise ValueError(
                     f"Method 'DBPartition' only works with SQL Server, PostgreSQL, "
                     f"Oracle, MySQL, Teradata and Db2 (adbc_db2) sources, not "

@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.20] - unreleased
+
+### Added
+
+- **FastBCP 1.9.0 support**: new registry entry `1.9.0.0`, now the latest known version (1.8.2 was release candidates only; 1.9.0 is out as `v1.9.0-rc2`, the final will have the same content). FastBCP 1.9.0 has no new command-line option. The README says "up to 1.9.0".
+  - **IBM Informix** (`adbc_informix`, ArpeInformix 0.3.1): new connection type, with a warning against a binary older than 1.9.0. Parquet only; `database` required; trusted authentication refused; Physical (and Ctid, Rowid, Physloc, NZDataSlice) refused; DBPartition accepted with a warning that FastBCP falls back to None. The descriptions give the DRDA listener (port 9089 by default), TLS on a `drsocssl` listener, `SELECT [SKIP n] [FIRST n | LIMIT n]`, and the INTERVAL next to a LOB column. `fastbcp_info` `action="workflow"` has an `adbc_informix` section.
+  - **`odbc` on an Informix server**: a workflow section for `odbc` (Informix dialect, `Patch2=15` with IBM's Db2 ODBC/CLI driver, `DATE` written as `TIMESTAMP`, `adbc_informix` recommended).
+  - **Random and RangeId**: the descriptions say the key is an integer and the rows with a NULL key go to the first chunk. Warnings against a binary older than 1.9.0: Random and RangeId leave out the rows with a NULL key (and Random those with a negative key), Random fails on SAP HANA, Ntile fails on MySQL.
+  - **`backup_mssql` log events**: a `query` on `arpemsbackup.log_events` takes a `WHERE` in the form the driver applies (`commit_time` =, >, >=, <, <=, `BETWEEN`; `action`, `schema_name`, `table_name`, `object_id` = or `IN`; joined by `AND`); any other `WHERE` is refused, as before for the other backup queries. `arpemsbackup.log_events_summary` is accepted. Warnings against a binary older than 1.9.0 for the `WHERE`, the summary and the events read with `.trn` files; `log_events` alone is not gated (FastBCP 1.8.1 reads it).
+  - A "FastBCP 1.9 notes" section in the server instructions: Informix, odbc on Informix, the parallel-method fixes, SAP HANA decimals, the log events, TDE and encrypted log backups, the YAML fix, the bundled driver versions and the open points.
+  - `action="version"` capabilities gain `parallel_keys_keep_null_rows`, `supports_random_hana_ntile_mysql`, `supports_odbc_informix` and `supports_backup_mssql_log_events_filter`.
+
+### Changed
+
+- ArpeInformix now backs FastBCP's `adbc_informix` (1.9+): `adbc_info`, its tool description, the server instructions and `arpe_quick_start` say so. The statements about FastTransfer are unchanged (it has no Informix connection type).
+
 ## [0.3.19] - 2026-12-22
 
 ### Added

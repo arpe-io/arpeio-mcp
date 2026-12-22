@@ -89,6 +89,10 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_secret_references": caps.supports_secret_references,
             "supports_tls_profiles": caps.supports_tls_profiles,
             "refuses_merge_parquet_json_xlsx": caps.refuses_merge_parquet_json_xlsx,
+            "parallel_keys_keep_null_rows": caps.parallel_keys_keep_null_rows,
+            "supports_random_hana_ntile_mysql": caps.supports_random_hana_ntile_mysql,
+            "supports_odbc_informix": caps.supports_odbc_informix,
+            "supports_backup_mssql_log_events_filter": caps.supports_backup_mssql_log_events_filter,
         }
 
     def build_command(
@@ -374,7 +378,7 @@ def get_supported_formats() -> Dict[str, Any]:
                 "xlsx",
                 "binary",
             ],
-            "ADBC (adbc_mssql 1.0+, adbc_pgsql 1.1+, adbc_oracle 1.2+, adbc_netezza 1.3+, adbc_teradata 1.4+, adbc_db2 1.7+)": [
+            "ADBC (adbc_mssql 1.0+, adbc_pgsql 1.1+, adbc_oracle 1.2+, adbc_netezza 1.3+, adbc_teradata 1.4+, adbc_db2 1.7+, adbc_informix 1.9+)": [
                 "parquet",
             ],
             "SQL Server backup files .bak / .trn (backup_mssql 1.5+: full, differential, encrypted / TDE; log backups 1.7.5+)": [
