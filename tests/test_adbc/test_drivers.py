@@ -19,13 +19,13 @@ from src.fastbcp.version import ADBC_MIN_VERSIONS
 class TestRegistry:
     def test_commercial_names_and_latest_versions(self):
         assert {d.name: d.version for d in ADBC_DRIVERS.values()} == {
-            "ArpeMSSQL": "0.8.2",
-            "ArpePGSQL": "0.5.4",
-            "ArpeOracle": "0.4.7",
-            "ArpeNetezza": "0.3.11",
-            "ArpeTeradata": "0.3.8",
-            "ArpeDb2": "0.4.2",
-            "ArpeInformix": "0.2.10",
+            "ArpeMSSQL": "0.8.11",
+            "ArpePGSQL": "0.6.2",
+            "ArpeOracle": "0.5.6",
+            "ArpeNetezza": "0.4.2",
+            "ArpeTeradata": "0.4.2",
+            "ArpeDb2": "0.4.10",
+            "ArpeInformix": "0.3.1",
         }
 
     def test_netezza_load_name_differs_from_docs_slug(self):
@@ -97,7 +97,7 @@ class TestAdbcInfoTool:
     async def test_detail(self):
         content, structured = await self.handler("adbc_info", {"driver": "adbc_teradata"})
         text = content[0].text
-        assert "ArpeTeradata" in text and "v0.3.8" in text
+        assert "ArpeTeradata" in text and "v0.4.2" in text
         assert 'driver="arpeteradata"' in text
         assert "sh -s -- arpeteradata --license" in structured["install"]["linux"]
         assert structured["drivers"][0]["fastbcp_type"] == "adbc_teradata"
@@ -115,7 +115,7 @@ class TestAdbcInfoTool:
         content, structured = await self.handler("adbc_info", {"driver": "arpeinformix"})
         text = content[0].text
         assert structured["status"] == "ok"
-        assert "v0.2.10" in text and 'driver="arpeinformix"' in text
+        assert "v0.3.1" in text and 'driver="arpeinformix"' in text
         assert "sh -s -- arpeinformix --license" in structured["install"]["linux"]
         assert "**FastBCP**" not in text
         assert structured["drivers"][0]["fastbcp_type"] is None

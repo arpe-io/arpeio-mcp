@@ -60,7 +60,7 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="Microsoft SQL Server",
         also_covers="Azure SQL, Microsoft Fabric Warehouse",
         load_name="arpemssql",
-        version="0.8.2",
+        version="0.8.11",
         protocol="Native MS-TDS 7.4 and 8.0 (strict encryption) over TCP/TLS; no ODBC, no SQL Server client libraries",
         authentication="SQL logins, Microsoft Entra ID, Windows SSPI, Kerberos on Linux",
         uri_example="sqlserver://sa:<pw>@host:1433/?database=db&encrypt=true",
@@ -73,7 +73,7 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="PostgreSQL",
         also_covers="PostgreSQL-compatible services",
         load_name="arpepgsql",
-        version="0.5.4",
+        version="0.6.2",
         protocol="Native Frontend/Backend (FEBE) v3 over TCP/TLS; no libpq",
         authentication="SCRAM-SHA-256 (with channel binding), MD5, cleartext, Kerberos on Linux, Windows SSPI",
         uri_example="postgresql://user:<pw>@host:5432/mydb?sslmode=require",
@@ -86,7 +86,7 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="Oracle",
         also_covers="Oracle Cloud Autonomous Database",
         load_name="arpeoracle",
-        version="0.4.7",
+        version="0.5.6",
         protocol="Native TNS + TTC over TCP/TLS; no OCI, no Instant Client, no ODBC",
         authentication=(
             "O5LOGON password, proxy (CONNECT THROUGH), Kerberos on Linux, OCI IAM token, "
@@ -102,7 +102,7 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="IBM Netezza",
         also_covers="IBM Cloud Netezza Performance Server",
         load_name="arpenz",
-        version="0.3.11",
+        version="0.4.2",
         protocol="Native Netezza protocol (HSV2 handshake + DBOS binary results) over TCP/TLS; no ODBC, no nzpy",
         authentication="Password (cleartext / MD5 / SHA-256) over TLS",
         uri_example="netezza://admin:<pw>@nzhost:5480/SYSTEM?sslmode=verify-full",
@@ -115,7 +115,7 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="Teradata",
         also_covers="Teradata cloud environments",
         load_name="arpeteradata",
-        version="0.3.8",
+        version="0.4.2",
         protocol=(
             "Native Teradata parcel protocol; no ODBC, no teradatasql. Logon over TLS needs "
             "no Teradata software; servers without TLS are reached through an installed TTU (CLIv2)"
@@ -131,7 +131,7 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="IBM Db2",
         also_covers="Db2 for LUW, Db2 for i (IBM i)",
         load_name="arpedb2",
-        version="0.4.2",
+        version="0.4.10",
         protocol="Native DRDA over TCP/TLS; no Db2 client, no CLI/ODBC, no JCC",
         authentication="User / password (encrypted logon negotiated), Kerberos, token as password over verified TLS",
         uri_example="db2://db2inst1:<pw>@db2.example.com:50001/sample?sslmode=verify-full",
@@ -144,10 +144,11 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         database="IBM Informix",
         also_covers="Informix 12.10, 14.10 and 15",
         load_name="arpeinformix",
-        version="0.2.10",
+        version="0.3.1",
         protocol=(
             "Native DRDA over TCP/TLS; no Informix Client SDK, no ODBC, no JDBC. Needs a DRDA listener "
-            "(drsoctcp, port 9089 by convention) and a logged database"
+            "(drsoctcp, port 9089 by convention). Works with and without transaction logging; "
+            "without it, nothing is rolled back"
         ),
         authentication="User / password (encrypted logon negotiated), PAM in password mode, trusted connections",
         uri_example="informix://informix:<pw>@ifx.example.com:9090/stores?sslmode=verify-full",
