@@ -244,7 +244,7 @@ Read-only advisory tools were consolidated into one `*_info` tool per product (w
 - `migratorxpress_execute_command` — Run the migration
 
 ### Arpe ADBC drivers (1 tool)
-- `adbc_info` — The driver family with current versions (ArpeMSSQL 0.8.2, ArpePGSQL 0.5.4, ArpeOracle 0.4.7, ArpeNetezza 0.3.11, ArpeTeradata 0.3.8, ArpeDb2 0.4.2, ArpeInformix 0.2.10), or one driver's load name, connection URI, authentication, install command, licence setup and FastBCP `adbc_*` connection type. The drivers are libraries, so there is no preview/execute step
+- `adbc_info` — The driver family with current versions (ArpeMSSQL 0.8.11, ArpePGSQL 0.6.2, ArpeOracle 0.5.6, ArpeNetezza 0.4.2, ArpeTeradata 0.4.2, ArpeDb2 0.4.10, ArpeInformix 0.3.1), or one driver's load name, connection URI, authentication, install command, licence setup and FastBCP `adbc_*` connection type. The drivers are libraries, so there is no preview/execute step
 
 ### Meta (4 tools)
 - `arpe_get_status` — Status of all four CLIs (installed / command-builder-only)
