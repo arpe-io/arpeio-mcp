@@ -237,7 +237,7 @@ applies, and a strict profile needs a `drsocssl` listener. Methods None, \
 Random, DataDriven, RangeId, Ntile and Timepartition; Physical is refused, \
 DBPartition falls back to None with a warning. The query may use \
 `SELECT [SKIP n] [FIRST n | LIMIT n]` (with a parallel method the limit applies \
-to each chunk); `FOR READ ONLY` / `FOR UPDATE` are refused. A query reading an \
+to each chunk); `FOR READ ONLY` is refused. A query reading an \
 `INTERVAL` next to a `CLOB`, `BLOB`, `JSON` or `BSON` column gets whole \
 intervals, but the server may run it twice. Example: `FastBCP -C adbc_informix \
 -S ifxhost:9089 -I stores -U informix -X <pw> -s informix -T orders \
