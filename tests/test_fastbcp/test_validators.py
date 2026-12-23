@@ -24,9 +24,9 @@ from src.fastbcp.validators import (
 class TestSourceConnectionType:
     """Tests for SourceConnectionType enum."""
 
-    def test_all_22_source_types(self):
-        """22 source types: 14 native, 6 ADBC, 2 backup (FastBCP 1.7)."""
-        assert len(SourceConnectionType) == 22
+    def test_all_23_source_types(self):
+        """23 source types: 14 native, 7 ADBC, 2 backup (FastBCP 1.9)."""
+        assert len(SourceConnectionType) == 23
 
     def test_new_1_5_to_1_7_types_exist(self):
         assert SourceConnectionType("adbc_db2") == SourceConnectionType.ADBC_DB2

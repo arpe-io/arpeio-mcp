@@ -659,7 +659,7 @@ async def handle_arpe_quick_start(arguments: dict) -> list[TextContent]:
             "name": "Arpe ADBC drivers",
             "purpose": "Native ADBC drivers returning Apache Arrow: ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2, ArpeInformix",
             "when": "Read or bulk-load SQL Server, PostgreSQL, Oracle, Netezza, Teradata, Db2 or Informix as Arrow from your own code (Python, C/C++, C#, Go, Java, R, Rust)",
-            "warning": "To export tables to Parquet files without writing code, FastBCP's adbc_* connection types already use these drivers (not for Informix).",
+            "warning": "To export tables to Parquet files without writing code, FastBCP's adbc_* connection types already use these drivers (Informix through adbc_informix since FastBCP 1.9.0).",
             "params": "driver (load name), connection URI or options, Arpeio licence",
             "steps": [
                 "1. `adbc_info` — list the drivers, then call it with `driver` for the URI, install command and licence setup",

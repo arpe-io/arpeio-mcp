@@ -153,6 +153,8 @@ ADBC_DRIVERS: Dict[str, AdbcDriver] = {
         authentication="User / password (encrypted logon negotiated), PAM in password mode, trusted connections",
         uri_example="informix://informix:<pw>@ifx.example.com:9090/stores?sslmode=verify-full",
         docs_slug="arpeinformix",
+        fastbcp_type="adbc_informix",
+        fastbcp_min_version="1.9",
     ),
 }
 

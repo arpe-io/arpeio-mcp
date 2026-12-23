@@ -229,15 +229,15 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             "type": {
                                 "type": "string",
                                 "enum": [e.value for e in SourceConnectionType],
-                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). ADBC types 'adbc_mssql' (1.0+), 'adbc_pgsql' (1.1+), 'adbc_oracle' (1.2+), 'adbc_netezza' (1.3+), 'adbc_teradata' (1.4+) and 'adbc_db2' (1.7+, IBM Db2, no IBM client needed) read through the Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2) and write parquet output only. 'backup_mssql' (1.5+, SQL Server backup files: full, differential, encrypted; log backups .trn applied from 1.7.5; a table at a point in time from 1.8.1) and 'backup_rman' (1.6+, Oracle RMAN backup sets: full, incremental from 1.6.8) read backups without restoring them: parquet only, method None or Physical.",
+                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). ADBC types 'adbc_mssql' (1.0+), 'adbc_pgsql' (1.1+), 'adbc_oracle' (1.2+), 'adbc_netezza' (1.3+), 'adbc_teradata' (1.4+), 'adbc_db2' (1.7+, IBM Db2, no IBM client needed) and 'adbc_informix' (1.9+, IBM Informix 12.10, 14.10 and 15, no Informix client needed) read through the Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, ArpeTeradata, ArpeDb2, ArpeInformix) and write parquet output only. 'odbc' on an Informix server (FastBCP 1.9+): the query and the parallel methods are written in Informix SQL; prefer 'adbc_informix'. 'backup_mssql' (1.5+, SQL Server backup files: full, differential, encrypted; log backups .trn applied from 1.7.5; a table at a point in time from 1.8.1) and 'backup_rman' (1.6+, Oracle RMAN backup sets: full, incremental from 1.6.8) read backups without restoring them: parquet only, method None or Physical.",
                             },
                             "server": {
                                 "type": "string",
-                                "description": "Server address (e.g., 'localhost:5432', 'myserver\\\\SQLEXPRESS', 'dbhost:1521'; adbc_db2: 'host[:port]', port 50000 by default). For backup_mssql / backup_rman: the directory of the backup files.",
+                                "description": "Server address (e.g., 'localhost:5432', 'myserver\\\\SQLEXPRESS', 'dbhost:1521'; adbc_db2: 'host[:port]', port 50000 by default; adbc_informix: 'host[:port]' of the DRDA listener (drsoctcp in sqlhosts), port 9089 by default, not the SQLI one, 9088 by convention). For backup_mssql / backup_rman: the directory of the backup files.",
                             },
                             "database": {
                                 "type": "string",
-                                "description": "Database name (required by adbc_db2). For backup_mssql: the backup file names or patterns in the server directory, separated by ';' (e.g. 'sales_full.bak;sales_diff.bak', 'tpch_*.bak'); FastBCP 1.7.5+: log backups too, applied so that the table is read as it is at the end of the last one ('sales_full.bak;sales_log_*.trn'; a pattern such as '*' also applies the .trn files it matches: '*.bak' reads without the log), and paths and '**' as for backup_rman. Leave it empty ('') when connect_string gives adbc.arpemsbackup.path and adbc.arpemsbackup.file. For backup_rman: the backup piece names, paths or patterns, separated by ';' ('full_*'; FastBCP 1.6.8+: 'l0/*;l1/**', '**').",
+                                "description": "Database name (required by adbc_db2 and adbc_informix). For backup_mssql: the backup file names or patterns in the server directory, separated by ';' (e.g. 'sales_full.bak;sales_diff.bak', 'tpch_*.bak'); FastBCP 1.7.5+: log backups too, applied so that the table is read as it is at the end of the last one ('sales_full.bak;sales_log_*.trn'; a pattern such as '*' also applies the .trn files it matches: '*.bak' reads without the log), and paths and '**' as for backup_rman. Leave it empty ('') when connect_string gives adbc.arpemsbackup.path and adbc.arpemsbackup.file. For backup_rman: the backup piece names, paths or patterns, separated by ';' ('full_*'; FastBCP 1.6.8+: 'l0/*;l1/**', '**').",
                             },
                             "schema": {
                                 "type": "string",
@@ -249,13 +249,13 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             },
                             "query": {
                                 "type": "string",
-                                "description": "SQL query (alternative to table). backup_mssql: only 'SELECT * | col1, col2, ... FROM [schema.]table', and from FastBCP 1.8.1 a point in time at the end: 'ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])' (local time of the SQL Server) or 'ASOF(lsn:<lsn>)', e.g. 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)', with every log backup up to the point in database; backup_rman: only 'SELECT * | col1, col2, ... FROM [[container.]owner.]table'.",
+                                "description": "SQL query (alternative to table). backup_mssql: only 'SELECT * | col1, col2, ... FROM [schema.]table', and from FastBCP 1.8.1 a point in time at the end: 'ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff])' (local time of the SQL Server) or 'ASOF(lsn:<lsn>)', e.g. 'SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00)', with every log backup up to the point in database; backup_mssql log events: 'SELECT * FROM arpemsbackup.log_events' (one row per event read from the log, such as DELETE or TRUNCATE); FastBCP 1.9+: with a WHERE applied in the driver, the only backup query with one: commit_time =, >, >=, <, <= '<time>' or BETWEEN 'a' AND 'b', action, schema_name, table_name, object_id = <value> or IN (...), joined by AND; and 'SELECT * FROM arpemsbackup.log_events_summary' (events per time bucket, action and table). backup_rman: only 'SELECT * | col1, col2, ... FROM [[container.]owner.]table'. adbc_informix, and odbc on an Informix server (FastBCP 1.9+): 'SELECT [SKIP n] [FIRST n | LIMIT n] ...' is accepted, the limit applying to each chunk with a parallel method; FOR READ ONLY and FOR UPDATE are refused.",
                             },
                             "user": {"type": "string", "description": "Username. backup_mssql (FastBCP 1.6.6+): the private key file of the certificate of an encrypted or TDE backup. Not used by backup_rman."},
                             "password": {"type": "string", "description": "Password. backup_mssql: the password of the private key file. Not used by backup_rman. FastBCP 1.8.1+: a secret reference instead of the password, as the whole value: '{secret:<store>:<path>}' or '{secret:<path>}' (default store: wincred on Windows, file on Linux); stores env (an environment variable of the FastBCP process), wincred (Windows Credential Manager generic credential, Windows only), keepass ('Group/Sub/Title' or 'uuid:<UUID>' in a KeePass database set by FASTBCP_SECRETS_KEEPASS_FILE) and file (a file of $CREDENTIALS_DIRECTORY, else /run/secrets). FastBCP reads it before connecting and logs only its name; the preview shows it unmasked. Refused with a connect_string: put the reference in the connect_string. Older versions take it literally as the password."},
                             "trusted_auth": {
                                 "type": "boolean",
-                                "description": "Use trusted authentication. Refused by adbc_teradata and adbc_db2; not used by backup_mssql / backup_rman.",
+                                "description": "Use trusted authentication. Refused by adbc_teradata, adbc_db2 and adbc_informix; not used by backup_mssql / backup_rman.",
                                 "default": False,
                             },
                             "connect_string": {
@@ -274,7 +274,9 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                                     "('...;Password={secret:wincred:DWH_reader}') or the password of the user in a uri= "
                                     "('uri=postgresql://reader:{secret:file:pg_reader}@host:5432/db'). adbc_* (1.8.1+): a TLS "
                                     "profile written here ('tls_profile=pqc', also 'TLS Profile=', 'TlsProfile=' or "
-                                    "'adbc.<driver>.tls_profile=') wins over FASTBCP_SOURCE_STRICT_SECURITY."
+                                    "'adbc.<driver>.tls_profile=') wins over FASTBCP_SOURCE_STRICT_SECURITY. "
+                                    "adbc_db2 / adbc_informix: TLS is off by default; give 'SSL Mode=verify-full;"
+                                    "SSL Root Cert=/path/ca.pem' here, with the SSL port (Informix: a drsocssl listener of its own)."
                                 ),
                             },
                             "dsn": {
@@ -364,12 +366,12 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                             "method": {
                                 "type": "string",
                                 "enum": [e.value for e in ParallelismMethod],
-                                "description": "Parallelism method. Ntile: even distribution on numeric key. DataDriven: distinct value partitions, works with any data type (one '<column>=<value>' folder per value; from FastBCP 1.8.1 characters such as / : * ? % = in a value are percent-encoded in the folder name). Physical: split on the physical row location, no key needed; resolved to Ctid (PostgreSQL), Rowid (Oracle), Physloc (SQL Server), NZDataSlice (Netezza) or Pages (backup_mssql, backup_rman) from the connection type; needs schema and table (FastBCP 1.4+), except on backup_mssql / backup_rman where a query is accepted too; not available on Teradata or Db2. Physloc, Ctid, Rowid, NZDataSlice: the engine-specific names, deprecated since 1.4 (removed in 2.0), still needed on FastBCP < 1.4. RangeId: numeric min/max range. Random: modulo-based approximate distribution (avoid in production). Timepartition: partition by time column (FastBCP 0.30+). DBPartition: one chunk per native table partition, for SQL Server, PostgreSQL, Oracle, MySQL, Teradata and Db2 for LUW (adbc_db2, range partitioning); needs schema and table, no key (FastBCP 1.3+). None: single-threaded. backup_mssql / backup_rman accept only None and Physical. Call `fastbcp_info` with action='parallelism' if unsure.",
+                                "description": "Parallelism method. Ntile: even distribution on numeric key. DataDriven: distinct value partitions, works with any data type (one '<column>=<value>' folder per value; from FastBCP 1.8.1 characters such as / : * ? % = in a value are percent-encoded in the folder name). Physical: split on the physical row location, no key needed; resolved to Ctid (PostgreSQL), Rowid (Oracle), Physloc (SQL Server), NZDataSlice (Netezza) or Pages (backup_mssql, backup_rman) from the connection type; needs schema and table (FastBCP 1.4+), except on backup_mssql / backup_rman where a query is accepted too; not available on Teradata, Db2 or Informix. Physloc, Ctid, Rowid, NZDataSlice: the engine-specific names, deprecated since 1.4 (removed in 2.0), still needed on FastBCP < 1.4. RangeId: min/max range of an integer key. Random: modulo of an integer key, approximate distribution (avoid in production). From FastBCP 1.9, Random and RangeId send the rows with a NULL key to the first chunk and Random keeps the rows with a negative key (both were lost before); a key with a fractional part is warned about. Timepartition: partition by time column (FastBCP 0.30+). DBPartition: one chunk per native table partition, for SQL Server, PostgreSQL, Oracle, MySQL, Teradata and Db2 for LUW (adbc_db2, range partitioning); needs schema and table, no key (FastBCP 1.3+); on adbc_informix FastBCP falls back to None with a warning. None: single-threaded. backup_mssql / backup_rman accept only None and Physical. Call `fastbcp_info` with action='parallelism' if unsure.",
                                 "default": "None",
                             },
                             "distribute_key_column": {
                                 "type": "string",
-                                "description": "Column for data distribution. Required when method is RangeId, Random, Ntile, DataDriven or Timepartition. Not used by Physical or DBPartition.",
+                                "description": "Column for data distribution. Required when method is RangeId, Random, Ntile, DataDriven or Timepartition (RangeId and Random: an integer column or expression). Not used by Physical or DBPartition.",
                             },
                             "degree": {
                                 "type": "integer",
@@ -881,6 +883,7 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "- backup_mssql (1.7.5+): log backups (`.trn`) named in `database` are applied: the table as it is at the end of the last one; `ASOF(ts:...)` / `ASOF(lsn:...)` at the end of the query reads it at a point in time (1.8.1+)",
                 "- `merge` is for csv, tsv, bson and binary outputs: FastBCP 1.8.1+ refuses it for parquet, json and xlsx",
                 "- Secret references (FastBCP 1.8.1+): `{secret:<store>:<path>}` in place of the password of any source",
+                "- IBM Informix (FastBCP 1.9+): `adbc_informix` (ArpeInformix, no Informix client), or `odbc` on an Informix server, where FastBCP writes Informix SQL",
                 "- Connection types, parallel methods and the other enumerated values are case-insensitive since FastBCP 1.7; the MCP always emits the canonical spelling, which older versions require",
                 "- Parallelism method availability depends on source database type",
                 "- Cloud storage targets require a cloud_profile configuration",
@@ -1011,6 +1014,9 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
             f"- TLS Profiles (adbc_*): {'Yes' if caps['supports_tls_profiles'] else 'No'}",
             f"- Log Backups (backup_mssql): {'Yes' if caps['supports_backup_mssql_log_backups'] else 'No'}",
             f"- Backup Point in Time (backup_mssql): {'Yes' if caps['supports_backup_mssql_point_in_time'] else 'No'}",
+            f"- Log Events WHERE and Summary (backup_mssql): {'Yes' if caps['supports_backup_mssql_log_events_filter'] else 'No'}",
+            f"- Random / RangeId keep NULL-key rows: {'Yes' if caps['parallel_keys_keep_null_rows'] else 'No'}",
+            f"- odbc on an Informix server: {'Yes' if caps['supports_odbc_informix'] else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1086,6 +1092,35 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "to `None` on Db2 for i or a table that is not range partitioned), else `Ntile` or `RangeId` on a key. "
                 "Physical is not supported"
             ),
+            "adbc_informix": (
+                "- **ArpeInformix ADBC driver** (FastBCP 1.9+, ArpeInformix 0.3.1): parquet output only, no Informix "
+                "client needed (native DRDA); Informix 12.10, 14.10 and 15\n"
+                "- `server` is `host[:port]` of the DRDA listener (`drsoctcp` in `sqlhosts`, port 9089 by default), not "
+                "the SQLI one (9088 by convention); `database` is required, with or without transaction logging\n"
+                "- User/password only: trusted authentication is refused. TLS is off by default and implicit, on a "
+                "`drsocssl` listener of its own: `SSL Mode=verify-full;SSL Root Cert=...` in `connect_string` (or "
+                "`adbc.arpeinformix.sslmode`); a strict `FASTBCP_SOURCE_STRICT_SECURITY` profile needs that listener\n"
+                "- **Recommended parallelism**: `RangeId` or `Ntile` on an integer key, else `DataDriven` or "
+                "`Timepartition`; `Random` too. Physical is refused; DBPartition falls back to `None` with a warning\n"
+                "- The query may use `SELECT [SKIP n] [FIRST n | LIMIT n]`: with a parallel method the limit applies to "
+                "each chunk. `FOR READ ONLY` / `FOR UPDATE` are refused\n"
+                "- A query that reads an `INTERVAL` next to a `CLOB`, `BLOB`, `JSON` or `BSON` column: the driver reads "
+                "the intervals as text so they come out whole, and the server may run the query twice (one that sorts "
+                "many rows can take twice as long)\n"
+                "- Parquet types: INTERVAL YEAR TO MONTH -> VARCHAR (`1-02`), INTERVAL DAY TO SECOND -> BIGINT "
+                "(microseconds), DATETIME -> TIMESTAMP, JSON / CLOB / LVARCHAR -> VARCHAR, BSON -> BLOB"
+            ),
+            "odbc": (
+                "- `odbc` needs a DSN or a connection string. When the driver reports a Db2, Oracle or (FastBCP 1.9+) "
+                "Informix DBMS, FastBCP parses the query with that dialect\n"
+                "- **Informix server** (1.9+): the parallel methods are written in Informix SQL (Random, Ntile, "
+                "DataDriven, Timepartition work); with IBM's Db2 ODBC/CLI driver FastBCP adds `Patch2=15` to the "
+                "connection string (else DECIMAL / MONEY values are read multiplied by 10^scale on a Windows whose "
+                "decimal separator is `,`) and writes the table name unquoted. Prefer `adbc_informix` (no client, "
+                "faster)\n"
+                "- Every `odbc` source writes `DATE` columns as Parquet `TIMESTAMP`\n"
+                "- Physical is refused: FastBCP cannot identify the engine behind odbc"
+            ),
             "backup_mssql": (
                 "- **SQL Server backup files** (FastBCP 1.5+, ArpeMSBackup): read `.bak` files without restoring them, "
                 "no SQL Server needed; parquet output only\n"
@@ -1111,8 +1146,16 @@ def create_tools(command_builder: CommandBuilder, config: dict) -> Tuple[list, A
                 "a primary key; keep the highest `__commit_lsn` for the next run\n"
                 "- No login: encrypted or TDE backups (1.6.6+) take the certificate's private key file in `user` "
                 "and its password in `password`\n"
+                "- **Log events**: `query` = `SELECT * FROM arpemsbackup.log_events`, one row per event read from the log "
+                "(DELETE, TRUNCATE, ...: `action`, `schema_name`, `table_name`, `object_id`, `rows`, `commit_time`, "
+                "`commit_lsn`, ...). FastBCP 1.9+: streamed, with a `WHERE` applied in the driver (`commit_time` =, >, >=, "
+                "<, <= or `BETWEEN 'a' AND 'b'`; `action`, `schema_name`, `table_name`, `object_id` = or `IN`; joined by "
+                "`AND`; any other `WHERE` is refused), read with `.trn` files in `database` too, and "
+                "`arpemsbackup.log_events_summary` (events per time bucket, `adbc.arpemsbackup.events_bucket_seconds`, "
+                "60 by default, action and table)\n"
                 "- **Parallelism**: `Physical` (resolves to Pages; with schema and table, or with a query) or `None`; no other method\n"
-                "- `query` is limited to `SELECT * | col1, col2, ... FROM [schema.]table`, with `ASOF(...)` from 1.8.1\n"
+                "- `query` is limited to `SELECT * | col1, col2, ... FROM [schema.]table`, with `ASOF(...)` from 1.8.1 "
+                "(no `WHERE`, except on `arpemsbackup.log_events` from 1.9)\n"
                 "- `FASTBCP_BACKUP_RESTORE_POINT=full` reads the last full backup only (1.8.1+ also `set:<id>`, "
                 "`asof:<time>`, `lsn:<lsn>` and `ts:<time>`; `ASOF(...)` in the query wins over it), "
                 "`FASTBCP_BACKUP_RESTORE_MODE=best_effort` skips a backup that cannot be used (1.6.7+); "
