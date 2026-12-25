@@ -401,8 +401,8 @@ class TestDescriptions:
             assert needle in section, needle
         assert "| `arpeinformix` | 0.3.1 | `adbc_informix` |" in flat
         assert "none for Informix" not in flat
-        # FastTransfer is still said to have no Informix type
-        assert "FastTransfer has none" in flat
+        # FastTransfer has it too, from 1.3
+        assert "FastTransfer 1.3.0+" in flat
 
     @pytest.mark.asyncio
     async def test_adbc_info(self):

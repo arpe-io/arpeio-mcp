@@ -19,9 +19,10 @@ _ASOF_BODIES = (
 )
 
 
-def _live_sql(sql: str) -> str:
+def _live_sql(sql: str, blank_quoted: bool = True) -> str:
     """The query with comments, string literals and quoted names blanked out,
-    every character in its place (their delimiters kept)."""
+    every character in its place (their delimiters kept). Without
+    ``blank_quoted``, the comments only."""
     s = list(sql)
     n, i = len(s), 0
     while i < n:
@@ -53,14 +54,21 @@ def _live_sql(sql: str) -> str:
                 if s[i] == close and not (i + 1 < n and s[i + 1] == close):
                     break
                 if s[i] == close:
-                    s[i] = " "
+                    if blank_quoted:
+                        s[i] = " "
                     i += 1
-                s[i] = " "
+                if blank_quoted:
+                    s[i] = " "
                 i += 1
             i += 1
         else:
             i += 1
     return "".join(s)
+
+
+def strip_comments(sql: str) -> str:
+    """The query with its comments blanked out."""
+    return _live_sql(sql, blank_quoted=False)
 
 
 def extract_asof(sql: Optional[str]) -> tuple:

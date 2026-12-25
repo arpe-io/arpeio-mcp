@@ -130,9 +130,10 @@ class TestRegistry:
         assert {t.value for t in SourceConnectionType} - set(caps.source_types) == {
             "backup_mssql",
             "backup_rman",
+            "adbc_informix",
         }
         assert set(caps.source_types) <= {t.value for t in SourceConnectionType}
-        assert {t.value for t in TargetConnectionType} == set(caps.target_types)
+        assert {t.value for t in TargetConnectionType} - set(caps.target_types) == {"adbc_informix"}
         assert {m.value for m in ParallelismMethod} == set(caps.parallelism_methods)
 
     def test_100_source_types_use_nzbulk(self):
@@ -148,7 +149,8 @@ class TestRegistry:
 
 class TestAdbcTypes:
     def test_adbc_type_set(self):
-        assert ADBC_TYPES == frozenset(ADBC)
+        # adbc_informix came with 1.3, see test_v130
+        assert ADBC_TYPES == frozenset(ADBC) | {"adbc_informix"}
 
     @pytest.mark.parametrize(
         "adbc,native",
@@ -892,7 +894,7 @@ class TestDocVersions:
 
     def test_10_and_018_at_their_own_paths(self):
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.2": "latest"}
+        assert aliases == {"1.3": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.0", "1.0")) == (
             "https://fasttransfer-docs.arpe.io/1.0/sitemap"
         )
@@ -902,7 +904,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), ("0.17.1.0", "0.17"), (None, "1.2")],
+        [("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), ("0.17.1.0", "0.17"), (None, "1.3")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected

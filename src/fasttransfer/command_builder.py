@@ -242,6 +242,8 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_backup_point_in_time": caps.supports_backup_point_in_time,
             "supports_tls_profiles": caps.supports_tls_profiles,
             "supports_secret_references": caps.supports_secret_references,
+            "supports_backup_changes": caps.supports_backup_changes,
+            "supports_secret_vaults": caps.supports_secret_vaults,
         }
 
 
@@ -355,13 +357,14 @@ def get_supported_combinations() -> Dict[str, List[str]]:
         # both ends: any adbc_* source with any adbc_* target, never mixed
         # with a native type. Windows x64 and Linux x64 only.
         "ADBC (adbc_mssql, adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2, "
-        "adbc_teradata; FastTransfer 1.0+, adbc_* on both ends)": [
+        "adbc_teradata, and adbc_informix from 1.3; FastTransfer 1.0+, adbc_* on both ends)": [
             "SQL Server (adbc_mssql)",
             "PostgreSQL (adbc_pgsql)",
             "Oracle (adbc_oracle)",
             "Netezza (adbc_netezza)",
             "IBM Db2 for LUW (adbc_db2)",
             "Teradata (adbc_teradata)",
+            "IBM Informix (adbc_informix)",
         ],
         # FastTransfer 1.1+: backup files read without restoring them, by the
         # bundled backup drivers. Source only; the target is an adbc_* type.
@@ -375,6 +378,7 @@ def get_supported_combinations() -> Dict[str, List[str]]:
             "Netezza (adbc_netezza)",
             "IBM Db2 for LUW (adbc_db2)",
             "Teradata (adbc_teradata)",
+            "IBM Informix (adbc_informix)",
         ],
     }
 

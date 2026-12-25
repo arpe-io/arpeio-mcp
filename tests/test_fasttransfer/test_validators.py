@@ -50,11 +50,11 @@ class TestSourceConnectionType:
         with pytest.raises(ValueError):
             SourceConnectionType("nzcopy")
 
-    def test_all_24_source_types(self):
+    def test_all_25_source_types(self):
         """16 native source types, the 6 adbc_* types of FastTransfer 1.0 and the 2 backup types of 1.1."""
-        assert len(SourceConnectionType) == 24
+        assert len(SourceConnectionType) == 25
         assert len([t for t in SourceConnectionType if t.value.startswith("backup_")]) == 2
-        assert len([t for t in SourceConnectionType if t.value.startswith("adbc_")]) == 6
+        assert len([t for t in SourceConnectionType if t.value.startswith("adbc_")]) == 7
 
 
 class TestTargetConnectionType:
@@ -64,10 +64,10 @@ class TestTargetConnectionType:
         """Test that pgsql target type exists."""
         assert TargetConnectionType("pgsql") == TargetConnectionType.POSTGRES
 
-    def test_all_17_target_types(self):
+    def test_all_18_target_types(self):
         """11 native target types and the 6 adbc_* types of FastTransfer 1.0."""
-        assert len(TargetConnectionType) == 17
-        assert len([t for t in TargetConnectionType if t.value.startswith("adbc_")]) == 6
+        assert len(TargetConnectionType) == 18
+        assert len([t for t in TargetConnectionType if t.value.startswith("adbc_")]) == 7
 
 
 class TestLogLevel:

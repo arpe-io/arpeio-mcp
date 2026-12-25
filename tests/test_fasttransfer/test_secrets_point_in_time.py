@@ -121,9 +121,9 @@ def _warnings(params, version):
 
 
 class TestRegistry:
-    def test_latest_is_120(self):
+    def test_latest_is_130(self):
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.2.0.0"
+        assert latest == "1.3.0.0"
 
     @pytest.mark.parametrize(
         "version,declared,point,tls,secrets",
@@ -433,10 +433,10 @@ class TestPointInTimeValidation:
             target=dict(ADBC_TARGET),
         )
 
-    def test_where_is_still_refused(self):
+    def test_other_sql_is_still_refused(self):
         with pytest.raises(ValidationError) as exc:
             TransferRequest(
-                source=_backup(query="SELECT * FROM dbo.orders WHERE id > 1 ASOF(ts:2026-12-07T10:15:00)"),
+                source=_backup(query="SELECT * FROM dbo.orders ASOF(ts:2026-12-07T10:15:00) ORDER BY id"),
                 target=dict(ADBC_TARGET),
             )
         assert "ASOF(ts:" in _errors(exc)  # the form names the clause
@@ -685,14 +685,17 @@ class TestInstructions:
 
 
 class TestDocVersions:
-    def test_12_is_the_latest_doc_version(self):
-        assert FASTTRANSFER_DOC_VERSIONS[-1] == "1.2"
+    def test_13_is_the_latest_doc_version(self):
+        assert FASTTRANSFER_DOC_VERSIONS[-1] == "1.3"
 
-    def test_12_served_at_latest_and_11_at_its_own_path(self):
+    def test_13_served_at_latest_and_12_at_its_own_path(self):
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.2": "latest"}
-        assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.2", "1.2")) == (
+        assert aliases == {"1.3": "latest"}
+        assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.3", "1.3")) == (
             "https://fasttransfer-docs.arpe.io/latest/sitemap"
+        )
+        assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.2", "1.2")) == (
+            "https://fasttransfer-docs.arpe.io/1.2/sitemap"
         )
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.1", "1.1")) == (
             "https://fasttransfer-docs.arpe.io/1.1/sitemap"
@@ -700,7 +703,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.2.0.0", "1.2"), ("1.1.6.0", "1.1"), ("1.1.0.0", "1.1"), (None, "1.2")],
+        [("1.3.0.0", "1.3"), ("1.2.0.0", "1.2"), ("1.1.6.0", "1.1"), ("1.1.0.0", "1.1"), (None, "1.3")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected
