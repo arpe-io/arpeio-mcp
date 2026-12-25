@@ -14,9 +14,13 @@ from ..base.version_detector import ToolVersion
 from .validators import (
     asof_point,
     backup_driver_option,
+    backup_log_backups_as_paths,
     backup_log_backups_given,
+    changes_of,
     is_secret_reference,
     secret_references,
+    secret_store,
+    strip_comments,
 )
 
 
@@ -51,6 +55,10 @@ class VersionCapabilities:
     supports_tls_profiles: bool = False
     # 1.2+: secret references {secret:<store>:<path>} in place of a password
     supports_secret_references: bool = False
+    # 1.3+: CHANGES(...) on a backup source, and WHERE filters in its query
+    supports_backup_changes: bool = False
+    # 1.3+: the keyring and bao secret stores, and #Field on a keepass reference
+    supports_secret_vaults: bool = False
 
 
 # Parallel methods added after 0.16, with the first version that accepts them
@@ -60,8 +68,8 @@ METHOD_MIN_VERSIONS: Dict[str, str] = {
     "Physical": "1.0.0.0",
 }
 
-# ADBC connection types (source and target), all added in FastTransfer 1.0
-ADBC_TYPES = frozenset(
+# ADBC connection types (source and target) added in FastTransfer 1.0
+_ADBC_10_TYPES = frozenset(
     [
         "adbc_mssql",
         "adbc_pgsql",
@@ -72,6 +80,9 @@ ADBC_TYPES = frozenset(
     ]
 )
 ADBC_MIN_VERSION = "1.0.0.0"
+# adbc_informix (ArpeInformix) came with FastTransfer 1.3
+ADBC_INFORMIX_MIN_VERSION = "1.3.0.0"
+ADBC_TYPES = _ADBC_10_TYPES | {"adbc_informix"}
 
 # Backup source types (SQL Server .bak files, Oracle RMAN backup sets), added
 # in FastTransfer 1.1, with --loadmode Create and --inferdatatype
@@ -86,6 +97,11 @@ BACKUP_DECLARED_TYPES_MIN_VERSION = "1.1.4.0"
 POINT_IN_TIME_MIN_VERSION = "1.1.6.0"
 TLS_PROFILE_MIN_VERSION = "1.1.6.0"
 SECRETS_MIN_VERSION = "1.2.0.0"
+# CHANGES(...) and WHERE on a backup query, keyring / bao stores, keepass #Field
+BACKUP_CHANGES_MIN_VERSION = "1.3.0.0"
+SECRET_VAULTS_MIN_VERSION = "1.3.0.0"
+# log backups given as paths or URLs (uri=, adbc.arpemsbackup.path) are applied
+LOG_PATHS_MIN_VERSION = "1.2.4.0"
 
 # Native connection types whose server is a SQL Server name: host:port is
 # accepted from 1.1 (adbc_mssql took it from 1.0)
@@ -425,7 +441,7 @@ VERSION_REGISTRY["1.0.0.0"] = VersionCapabilities(
             "pgcopy",
             "pgsql",
             "teradata",
-            *ADBC_TYPES,
+            *_ADBC_10_TYPES,
         ]
     ),
     target_types=frozenset(
@@ -441,7 +457,7 @@ VERSION_REGISTRY["1.0.0.0"] = VersionCapabilities(
             "pgcopy",
             "pgsql",
             "teradata",
-            *ADBC_TYPES,
+            *_ADBC_10_TYPES,
         ]
     ),
     parallelism_methods=frozenset(
@@ -507,6 +523,21 @@ VERSION_REGISTRY["1.1.6.0"] = replace(
 VERSION_REGISTRY["1.2.0.0"] = replace(
     VERSION_REGISTRY["1.1.6.0"], supports_secret_references=True
 )
+# 1.2.1 to 1.2.4: bundled drivers updated, no CLI change. From backup_mssql:
+# the log events views and the log backups of a TDE database taken WITH
+# COMPRESSION (1.2.2), several certificate keys (1.2.3), log backups given as
+# paths or URLs applied (1.2.4; ignored before).
+# 1.3.0: adbc_informix source and target (ADBC on both ends; no DBPartition,
+# Physical or trusted authentication). Backup sources: CHANGES(...) and WHERE
+# filters in the query, uncompressed TDE log backups read. Secret stores
+# keyring and bao (OpenBao / HashiCorp Vault), #Field on a keepass reference.
+VERSION_REGISTRY["1.3.0.0"] = replace(
+    VERSION_REGISTRY["1.2.0.0"],
+    source_types=VERSION_REGISTRY["1.2.0.0"].source_types | {"adbc_informix"},
+    target_types=VERSION_REGISTRY["1.2.0.0"].target_types | {"adbc_informix"},
+    supports_backup_changes=True,
+    supports_secret_vaults=True,
+)
 
 
 def check_version_compatibility(
@@ -540,9 +571,10 @@ def check_version_compatibility(
         ("target", target_type, capabilities.target_types),
     ):
         if conn_type in ADBC_TYPES and conn_type not in known:
+            minimum = ADBC_INFORMIX_MIN_VERSION if conn_type == "adbc_informix" else ADBC_MIN_VERSION
             warnings.append(
                 f"Connection type '{conn_type}' ({side}) requires FastTransfer "
-                f"{ADBC_MIN_VERSION}+, but detected version is {ver_str}"
+                f"{minimum}+, but detected version is {ver_str}"
             )
 
     # Backup source types (FastTransfer 1.1+)
@@ -600,6 +632,7 @@ def check_version_compatibility(
         )
 
     warnings.extend(_backup_mssql_warnings(source, options, capabilities, ver_str))
+    warnings.extend(_backup_query_warnings(source, capabilities, detected_version))
     warnings.extend(_secret_warnings(source, target, capabilities, ver_str))
 
     # SQL Server host:port: before 1.1 the native types took it for a host name
@@ -736,22 +769,84 @@ def _backup_mssql_warnings(source: dict, options: dict, capabilities: VersionCap
     return warnings
 
 
+def _backup_query_warnings(
+    source: dict, capabilities: VersionCapabilities, detected_version: Optional[ToolVersion]
+) -> list:
+    """CHANGES(...) and WHERE in the query of a backup source (1.3), and log
+    backups given as paths or URLs (1.2.4)."""
+    warnings: list[str] = []
+    source_type = (source.get("type") or "").strip().lower()
+    if source_type not in BACKUP_TYPES or not capabilities.supports_create_load_mode:
+        return warnings
+    ver_str = str(detected_version) if detected_version else "unknown"
+    query = source.get("query")
+    changes = changes_of(query, source_type)
+    live = strip_comments(query) if isinstance(query, str) else ""
+    where = re.search(r"\bWHERE\b(?!\s+1\s*=\s*0)", live, re.IGNORECASE)
+    if changes and not capabilities.supports_backup_changes:
+        warnings.append(
+            f"CHANGES(...) in the query (the changes of a table) requires FastTransfer "
+            f"{BACKUP_CHANGES_MIN_VERSION}+, but detected version is {ver_str}: the clause "
+            f"is not understood there"
+        )
+    elif changes and source_type == "backup_mssql" and not backup_log_backups_given(source):
+        warnings.append(
+            "CHANGES(...) reads the changes in the log: give the log backups (.trn) with "
+            "the full backup (e.g. 'erp_full.bak;erp_log_*.trn')"
+        )
+    elif where and not changes and not re.search(r"\barpemsbackup\b", live, re.IGNORECASE):
+        warnings.append(
+            "WHERE on a backup source filters only what the driver can without a SQL "
+            "engine (the technical columns of CHANGES(...), such as __action, and the "
+            "views of log events), not the columns of a table"
+        )
+    if (
+        source_type == "backup_mssql"
+        and detected_version is not None
+        and detected_version < ToolVersion.parse(LOG_PATHS_MIN_VERSION)
+        and backup_log_backups_as_paths(source)
+    ):
+        warnings.append(
+            f"Log backups given as paths or URLs (uri=, adbc.arpemsbackup.path) are applied "
+            f"from FastTransfer {LOG_PATHS_MIN_VERSION}; detected version {ver_str} ignores "
+            f"them and reads the table as in the full backup"
+        )
+    return warnings
+
+
 def _secret_warnings(source: dict, target: dict, capabilities: VersionCapabilities, ver_str: str) -> list:
     """Secret references {secret:...}: FastTransfer 1.2+; Oracle native types."""
     warnings: list[str] = []
     for side, conn in (("source", source), ("target", target)):
         conn_type = (conn.get("type") or "").strip().lower()
+        if is_secret_reference(conn.get("user")):
+            warnings.append(
+                f"--{side}user takes no secret reference: write the user name, or put the "
+                f"reference in the {side} connect_string, as the whole value of a key"
+            )
         password = conn.get("password")
         in_password = is_secret_reference(password) and not conn.get("connect_string")
         in_connect = secret_references(conn.get("connect_string"))
         if not (in_password or in_connect):
             continue
         where = "password" if in_password else "connect_string"
+        references = [password] if in_password else in_connect
+        newer = [
+            ref for ref in references
+            if secret_store(ref) in ("keyring", "bao")
+            or (secret_store(ref) == "keepass" and "#" in ref)
+        ]
         if not capabilities.supports_secret_references:
             warnings.append(
                 f"Secret reference in the {side} {where} requires FastTransfer "
                 f"{SECRETS_MIN_VERSION}+, but detected version is {ver_str}, which takes "
                 f"'{{secret:...}}' literally as the value: write the password, or upgrade"
+            )
+        elif newer and not capabilities.supports_secret_vaults:
+            warnings.append(
+                f"{', '.join(newer)} ({side} {where}): the keyring and bao stores and "
+                f"'#Field' of a keepass reference require FastTransfer "
+                f"{SECRET_VAULTS_MIN_VERSION}+, but detected version is {ver_str}"
             )
         elif conn_type in ("oraodp", "orabulk", "oradirect"):
             warnings.append(

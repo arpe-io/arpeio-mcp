@@ -48,7 +48,7 @@ def create_tools() -> Tuple[List[Tool], Any]:
                 "(PostgreSQL), ArpeOracle (Oracle), ArpeNetezza (Netezza), ArpeTeradata (Teradata), "
                 "ArpeDb2 (IBM Db2) and ArpeInformix (IBM Informix). "
                 "They are native, licence-gated ADBC drivers that return Apache Arrow from any ADBC "
-                "client (Python, C/C++, C#, Go, Java, R, Rust) and back FastBCP's adbc_* connection types (ArpeInformix: adbc_informix, FastBCP 1.9.0+). "
+                "client (Python, C/C++, C#, Go, Java, R, Rust) and back FastBCP's and FastTransfer's adbc_* connection types (ArpeInformix: adbc_informix, FastBCP 1.9.0+ and FastTransfer 1.3.0+). "
                 "Omit `driver` to list the family with current versions; pass it for the load name, "
                 "connection URI, authentication, install command and docs links of one driver. "
                 "Read-only, does not require database connectivity."

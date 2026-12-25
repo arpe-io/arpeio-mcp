@@ -10,7 +10,8 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from src.base.backup_asof import asof_point, extract_asof  # noqa: F401
+from src.base.backup_asof import asof_point, extract_asof, strip_comments  # noqa: F401
+from src.base.backup_changes import changes_of, extract_changes  # noqa: F401
 from src.base.secret_references import (  # noqa: F401
     is_secret_reference,
     secret_references,
@@ -49,6 +50,7 @@ class SourceConnectionType(str, Enum):
     ADBC_NETEZZA = "adbc_netezza"  # ArpeNetezza
     ADBC_DB2 = "adbc_db2"  # ArpeDb2, Db2 for LUW (no native counterpart)
     ADBC_TERADATA = "adbc_teradata"  # ArpeTeradata
+    ADBC_INFORMIX = "adbc_informix"  # ArpeInformix, FastTransfer 1.3+ (no native counterpart)
     # Backup files read without restoring them (FastTransfer 1.1+), through
     # the bundled backup drivers. Source only, and only with an adbc_* target.
     BACKUP_MSSQL = "backup_mssql"  # SQL Server .bak files (ArpeMSBackup)
@@ -76,6 +78,7 @@ class TargetConnectionType(str, Enum):
     ADBC_NETEZZA = "adbc_netezza"
     ADBC_DB2 = "adbc_db2"
     ADBC_TERADATA = "adbc_teradata"
+    ADBC_INFORMIX = "adbc_informix"  # FastTransfer 1.3+
 
 
 class ParallelismMethod(str, Enum):
@@ -106,12 +109,13 @@ ADBC_NATIVE_TYPES = {
     "adbc_teradata": "teradata",
 }
 
-# Every ADBC connection type (FastTransfer 1.0+); adbc_db2 has no native twin.
+# Every ADBC connection type (FastTransfer 1.0+, adbc_informix 1.3+); adbc_db2
+# and adbc_informix have no native twin.
 # ADBC moves Arrow batches from one driver to the other: both ends must be adbc_*.
-ADBC_TYPES = frozenset([*ADBC_NATIVE_TYPES, "adbc_db2"])
+ADBC_TYPES = frozenset([*ADBC_NATIVE_TYPES, "adbc_db2", "adbc_informix"])
 
 # ADBC types whose driver has no integrated / Kerberos logon.
-NO_TRUSTED_AUTH_TYPES = frozenset(["adbc_netezza"])
+NO_TRUSTED_AUTH_TYPES = frozenset(["adbc_netezza", "adbc_informix"])
 
 # Backup source types (FastTransfer 1.1+): --sourceserver is the directory of
 # the backup files and --sourcedatabase their names or patterns. The drivers
@@ -121,34 +125,46 @@ BACKUP_TYPES = frozenset(["backup_mssql", "backup_rman"])
 # Parallel methods of a backup source: a backup has no SQL engine to split it.
 BACKUP_METHODS = ("None", "Physical")
 
-# --query accepted by the backup source types: a column list of one table, no
-# WHERE, no join. backup_mssql also takes TOP n.
-_IDENT = r'(?:\[[^\]]+\]|"[^"]+"|[A-Za-z_][\w$#@]*)'
+# --query accepted by the backup source types (FastTransfer 1.3 checks it before
+# opening the backup): the columns of one table, by name or *, then the filters
+# the drivers apply. ASOF(...), CHANGES(...) and the comments are taken out
+# before this check. Which columns a WHERE may name is the driver's to say.
+_IDENT = r'(?:\[[^\]]+\]|"[^"]+"|(?:[^\W\d]|[#@])[\w$#@]*)'
+_LITERAL = r"(?:N?'(?:[^']|'')*'|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|TRUE\b|FALSE\b)"
+_FILTER = (
+    rf"{_IDENT}(?:\s*(?:>=|<=|=|>|<)\s*{_LITERAL}"
+    rf"|\s+BETWEEN\s+{_LITERAL}\s+AND\s+{_LITERAL}"
+    rf"|\s+IN\s*\(\s*{_LITERAL}(?:\s*,\s*{_LITERAL})*\s*\))"
+)
+_NO_ROWS = r"1\s*=\s*0"
+_WHERE = rf"(?:\s+WHERE\s+(?:{_NO_ROWS}|{_FILTER}(?:\s+AND\s+{_FILTER})*))?"
 
 
-def _backup_query_re(top: bool, max_qualifiers: int) -> "re.Pattern[str]":
-    top_clause = r"(?:TOP\s+(?:\d+|\(\s*\d+\s*\))\s+)?" if top else ""
+def _backup_query_re(max_qualifiers: int) -> "re.Pattern[str]":
     return re.compile(
-        rf"^\s*SELECT\s+{top_clause}(?:\*|{_IDENT}(?:\s*,\s*{_IDENT})*)\s+FROM\s+"
-        rf"{_IDENT}(?:\s*\.\s*{_IDENT}){{0,{max_qualifiers}}}\s*;?\s*$",
+        rf"^\s*SELECT\s+(?:TOP\s+(?:\d+|\(\s*\d+\s*\))\s+)?(?:\*|{_IDENT}(?:\s*,\s*{_IDENT})*)"
+        rf"\s+FROM\s+{_IDENT}(?:\s*\.\s*{_IDENT}){{0,{max_qualifiers}}}{_WHERE}\s*;?\s*$",
         re.IGNORECASE | re.DOTALL,
     )
 
 
-# The documented form is [schema.]table for both types. One more qualifier is
-# let through for backup_rman (container.owner.table, which the same driver
-# takes in FastBCP): FastTransfer's documentation does not rule it out.
 BACKUP_QUERY_FORMS = {
     "backup_mssql": (
-        _backup_query_re(top=True, max_qualifiers=1),
+        _backup_query_re(max_qualifiers=1),
         "SELECT [TOP n] * | col1, col2, ... FROM [schema.]table "
-        "[ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) | ASOF(lsn:<lsn>)]",
+        "[ASOF(ts:YYYY-MM-DDTHH:MM:SS[.fff]) | ASOF(lsn:<lsn>) | "
+        "CHANGES(FROMLSN:<lsn>, TOLSN:<lsn>, MODE:all|net|deletes_only)] [WHERE filters]",
     ),
     "backup_rman": (
-        _backup_query_re(top=False, max_qualifiers=2),
-        "SELECT * | col1, col2, ... FROM [schema.]table",
+        _backup_query_re(max_qualifiers=2),
+        "SELECT [TOP n] * | col1, col2, ... FROM [[container.]owner.]table "
+        "[CHANGES(FROMSCN:<scn>, TOSCN:<scn>, MODE:all|net|deletes_only)] [WHERE filters]",
     ),
 }
+_BACKUP_FILTERS = (
+    "a filter being column =, >, >=, <, <= value, column BETWEEN value AND value or "
+    "column IN (values), joined by AND, or WHERE 1 = 0"
+)
 
 # Oracle native providers: a secret holding both ' and " cannot be written in
 # their connection string (FastTransfer stops and names the reference).
@@ -160,13 +176,15 @@ ORACLE_NATIVE_TYPES = frozenset(["oraodp", "orabulk", "oradirect"])
 # --------------------------------------------------------------------------- #
 
 
-def backup_driver_option(connect_string: Optional[str], name: str) -> Optional[str]:
-    """Value of the driver option ``adbc.arpemsbackup.<name>`` in a backup_mssql
+def backup_driver_option(
+    connect_string: Optional[str], name: str, driver: str = "arpemsbackup"
+) -> Optional[str]:
+    """Value of the driver option ``adbc.<driver>.<name>`` in a backup
     --sourceconnectstring, unquoted, or None when it is absent."""
     if not connect_string:
         return None
     match = re.search(
-        rf'(?:^|;)\s*adbc\.arpemsbackup\.{re.escape(name)}\s*=\s*("[^"]*"|[^;]*)',
+        rf'(?:^|;)\s*adbc\.{re.escape(driver)}\.{re.escape(name)}\s*=\s*("[^"]*"|[^;]*)',
         connect_string,
         re.IGNORECASE,
     )
@@ -189,10 +207,25 @@ def names_log_backups(files: Optional[str]) -> bool:
 
 def backup_log_backups_given(source: dict) -> bool:
     """Whether a backup_mssql source names log backups: in --sourcedatabase, or
-    in adbc.arpemsbackup.file of --sourceconnectstring."""
+    in adbc.arpemsbackup.file of --sourceconnectstring, or as paths / URLs."""
     connect_string = source.get("connect_string")
     files = backup_driver_option(connect_string, "file") if connect_string else source.get("database")
-    return names_log_backups(files)
+    return names_log_backups(files) or backup_log_backups_as_paths(source)
+
+
+# A .trn file in a path or a URL, before the query of a signed URL if any.
+_TRN_IN_PATH = re.compile(r"\.trn(?=$|[?;,\"'\s|])", re.IGNORECASE)
+
+
+def backup_log_backups_as_paths(source: dict) -> bool:
+    """Whether log backups are given as paths or URLs, in the uri= or the
+    adbc.arpemsbackup.path of --sourceconnectstring (applied from 1.2.4)."""
+    connect_string = source.get("connect_string")
+    if not connect_string:
+        return False
+    uri = re.search(r'(?:^|;)\s*uri\s*=\s*("[^"]*"|[^;]*)', connect_string, re.IGNORECASE)
+    values = (uri.group(1) if uri else None, backup_driver_option(connect_string, "path"))
+    return any(value and _TRN_IN_PATH.search(value) for value in values)
 
 
 # Connection types whose --sourceserver / --targetserver names a SQL Server
@@ -623,8 +656,8 @@ class TransferRequest(BaseModel):
                 raise ValueError(
                     f"Source type {self.source.type} reads a backup, which returns "
                     f"Arrow batches: the target must be an ADBC type (adbc_mssql, "
-                    f"adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2 or "
-                    f"adbc_teradata), not {self.target.type}"
+                    f"adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2, "
+                    f"adbc_teradata or adbc_informix), not {self.target.type}"
                 )
         elif source_is_adbc != target_is_adbc:
             raise ValueError(
@@ -642,7 +675,7 @@ class TransferRequest(BaseModel):
     @model_validator(mode="after")
     def validate_backup_source(self):
         """Backup sources (FastTransfer 1.1+): methods None or Physical, restricted query,
-        ASOF(...) with backup_mssql only (1.1.6+)."""
+        ASOF(...) with backup_mssql only (1.1.6+), CHANGES(...) (1.3+)."""
         source_type = self.source.type.lower()
         if source_type not in BACKUP_TYPES:
             # ASOF(lsn:|ts:) is a point in time of a SQL Server backup: FastTransfer
@@ -674,11 +707,25 @@ class TransferRequest(BaseModel):
                         f"The query reads ASOF({point}) and the source connect_string sets "
                         f"adbc.arpemsbackup.restore_point={given}: give the point once"
                     )
+            query, changes = extract_changes(query, source_type)
+            if changes:
+                if point:
+                    raise ValueError(
+                        f"The query reads ASOF({point}) and CHANGES(...): the table at a "
+                        f"point, or its changes between two, not both"
+                    )
+                driver = "arpeorabackup" if source_type == "backup_rman" else "arpemsbackup"
+                if backup_driver_option(self.source.connect_string, "changes", driver):
+                    raise ValueError(
+                        f"The query reads CHANGES(...) and the source connect_string sets "
+                        f"adbc.{driver}.changes: ask for the changes once"
+                    )
             pattern, form = BACKUP_QUERY_FORMS[source_type]
-            if not pattern.match(query):
+            if not pattern.match(strip_comments(query)):
                 raise ValueError(
-                    f"With {self.source.type}, 'query' is limited to {form} "
-                    f"(no WHERE, no join, no other SQL); give 'schema' and 'table' "
+                    f"With {self.source.type}, 'query' is limited to {form}, "
+                    f"{_BACKUP_FILTERS} (no function, expression, alias, join, subquery, "
+                    f"DISTINCT, GROUP BY, ORDER BY, OR or UNION); give 'schema' and 'table' "
                     f"to read the whole table"
                 )
         return self

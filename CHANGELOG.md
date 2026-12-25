@@ -11,10 +11,19 @@
   - **`backup_mssql` log events**: a `query` on `arpemsbackup.log_events` takes a `WHERE` in the form the driver applies (`commit_time` =, >, >=, <, <=, `BETWEEN`; `action`, `schema_name`, `table_name`, `object_id` = or `IN`; joined by `AND`); any other `WHERE` is refused, as before for the other backup queries. `arpemsbackup.log_events_summary` is accepted. Warnings against a binary older than 1.9.0 for the `WHERE`, the summary and the events read with `.trn` files; `log_events` alone is not gated (FastBCP 1.8.1 reads it).
   - A "FastBCP 1.9 notes" section in the server instructions: Informix, odbc on Informix, the parallel-method fixes, SAP HANA decimals, the log events, TDE and encrypted log backups, the YAML fix, the bundled driver versions and the open points.
   - `action="version"` capabilities gain `parallel_keys_keep_null_rows`, `supports_random_hana_ntile_mysql`, `supports_odbc_informix` and `supports_backup_mssql_log_events_filter`.
+- **FastTransfer 1.3.0 support**: new registry entry `1.3.0.0`, now the latest known version. The README says "up to 1.3.0".
+  - **IBM Informix** (`adbc_informix`, source and target): new connection type, with a warning against a binary older than 1.3.0. ADBC on both ends; `database` required; trusted authentication, Physical and DBPartition refused. The descriptions give the DRDA listener (port 9089 by default); `fasttransfer_info` `action="workflow"` has `adbc_informix` tips.
+  - **Changes of a table**: `CHANGES(...)` in the `query` of `backup_mssql` / `backup_rman`, checked as FastTransfer reads it. Refused: an unknown or repeated key, several clauses, a catalog view, `CHANGES` with `ASOF`, or with `adbc.<driver>.changes` in `connect_string`.
+  - **Secret stores** `bao` (OpenBao / HashiCorp Vault) and `keyring`, and `#Field` after a KeePass path, with a warning against a binary older than 1.3.0 (and for `keyring` when `os_type` is `linux`). A warning too for a secret reference in `user`, which takes none.
+  - **From the 1.2 releases**: log backups given as paths or URLs in `uri=` or `adbc.arpemsbackup.path` are seen as log backups (applied from 1.2.4, warned before); several certificate keys for an encrypted backup.
+  - A "FastTransfer 1.3 notes" section in the server instructions, and `action="version"` capabilities gain `supports_backup_changes` and `supports_secret_vaults`.
 
 ### Changed
 
-- ArpeInformix now backs FastBCP's `adbc_informix` (1.9+): `adbc_info`, its tool description, the server instructions and `arpe_quick_start` say so. The statements about FastTransfer are unchanged (it has no Informix connection type).
+- ArpeInformix now backs FastBCP's `adbc_informix` (1.9+) and FastTransfer's (1.3+): `adbc_info`, its tool description, the server instructions and `arpe_quick_start` say so.
+- **FastTransfer backup queries** follow FastTransfer 1.3: `TOP n` is accepted with `backup_rman` too, and a `WHERE` of simple filters (`column =, >, >=, <, <=`, `BETWEEN`, `IN`, joined by `AND`, or `1 = 0`) is accepted, with a warning when it can only name columns of a table, which the drivers do not filter. It was refused before.
+- The FastTransfer documentation search takes 1.3 as the version served at `/latest/`; 1.2 is at `/1.2/`.
+- FastTransfer descriptions no longer say that the log of a TDE database is not read: compressed log backups are from 1.2.2, uncompressed ones from 1.3.
 
 ## [0.3.19] - 2026-12-22
 

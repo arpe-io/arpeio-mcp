@@ -11,8 +11,8 @@ transfer, lake pipelines, and cross-platform migration. Each tool wraps a \
 native CLI binary with parallel execution support. It also documents the \
 Arpe ADBC drivers (ArpeMSSQL, ArpePGSQL, ArpeOracle, ArpeNetezza, \
 ArpeTeradata, ArpeDb2, ArpeInformix), the native drivers behind the `adbc_*` \
-connection types of FastBCP and FastTransfer (for Informix, FastBCP has \
-`adbc_informix` since 1.9.0; FastTransfer has none).
+connection types of FastBCP and FastTransfer (for Informix, \
+`adbc_informix`: FastBCP 1.9.0+, FastTransfer 1.3.0+).
 
 ## Tool Selection
 
@@ -21,7 +21,7 @@ Choose the right tool based on what the user wants to accomplish:
 | Goal | Tool | Notes |
 |------|------|-------|
 | Export DB table/query to files (CSV, Parquet, JSON, etc.) | **FastBCP** | Outputs to local disk or cloud storage (S3, Azure, GCS, OneLake); reads SQL Server / Oracle RMAN backup files; 1.8.1+ reads passwords from secret stores; 1.9.0+ reads IBM Informix (`adbc_informix`) |
-| Transfer data from one database to another | **FastTransfer** | Direct DB-to-DB, no intermediate files; 1.1+ can create the target table and read SQL Server / Oracle RMAN backup files; 1.2+ reads passwords from secret stores |
+| Transfer data from one database to another | **FastTransfer** | Direct DB-to-DB, no intermediate files; 1.1+ can create the target table and read SQL Server / Oracle RMAN backup files; 1.2+ reads passwords from secret stores; 1.3+ loads from and into IBM Informix and reads the changes of a table from a backup |
 | Pipeline from DB to a cloud lakehouse as Parquet | **LakeXpress** | Targets: Snowflake, Databricks, Fabric, BigQuery, Redshift, MotherDuck, Glue, DuckLake |
 | Migrate schema + data across database platforms | **MigratorXpress** | Handles DDL translation, PK/FK/AK copy, and parallel data transfer |
 | Read / bulk-load a database as Apache Arrow from code | **Arpe ADBC drivers** | Libraries, not CLIs: call `adbc_info`; no preview/execute step |
@@ -635,7 +635,8 @@ variable also takes `set:<id>` and `asof:<time>`, besides `latest` and \
 `full`). Needs the FULL recovery model, the full (or differential) backup and \
 every log backup from it up to the point with no gap, and the certificate of \
 log backups taken `WITH ENCRYPTION`; no Change Data Capture. Not supported: \
-the log of a TDE database, In-Memory OLTP tables, and `backup_rman`. `ASOF` \
+In-Memory OLTP tables, and `backup_rman` (log backups of a TDE database: \
+see the 1.3 notes). `ASOF` \
 with `adbc.arpemsbackup.restore_point` in `connect_string` is refused (one \
 point per read).
 - **TLS profiles** (`adbc_*`, 1.1.6+): `FASTTRANSFER_SOURCE_STRICT_SECURITY` \
@@ -658,6 +659,47 @@ names beyond the Basic Multilingual Plane (emoji) are matched by `map_method` \
 - **Bundled drivers in 1.2.0**: ArpeMSSQL 0.8.10, ArpePGSQL 0.5.11, \
 ArpeOracle 0.5.3, ArpeNetezza 0.3.16, ArpeDb2 0.4.8, ArpeTeradata 0.4.3, \
 ArpeMSBackup 0.10.0, ArpeOraBackup 0.4.1.
+
+## FastTransfer 1.3 notes
+
+- **IBM Informix** (`adbc_informix`, source and target, ArpeInformix, no \
+Informix client): ADBC on both ends, Windows x64 and Linux x64. `server` is \
+`host[:port]` of the DRDA listener (port 9089 by default, `drsocssl` with TLS; \
+not the SQLI port), `database` is required, user and password (no trusted \
+authentication). Methods None, Random, RangeId, Ntile, DataDriven and \
+Timepartition; DBPartition is not available and Physical is refused. A \
+parallel load commits every 10,000 rows per stream and is faster into a \
+round-robin fragmented table. A database created without `MODE ANSI` cuts too \
+long strings without an error. `query` is parsed by FastTransfer, which does \
+not know Informix-only syntax (`1 UNITS DAY`): read a view.
+- **Changes of a table** (`backup_mssql`, `backup_rman`): \
+`SELECT ... FROM table CHANGES(FROMLSN:<lsn>, TOLSN:<lsn>, MODE:net)` \
+(`FROMSCN` / `TOSCN` for RMAN), every key optional, `MODE` `all` (default), \
+`net` or `deletes_only`; the commits above the first bound up to the second, \
+technical columns first. It needs the log backups (`.trn` files with the full \
+backup; RMAN archived log backups, with supplemental logging of all columns for \
+updates). On SQL Server the table needs a primary key, and `all` / `net` need \
+Change Data Capture or replication on a rowstore table. Not with `ASOF(...)`, \
+nor with `adbc.<driver>.changes` in the `connect_string`.
+- **Query of a backup**: checked before the backup is opened: `SELECT [TOP n] * \
+| columns FROM table [ASOF(...) | CHANGES(...)] [WHERE filters]` (`ASOF`: \
+`backup_mssql` only). `WHERE` filters only what the driver can (technical \
+columns of the changes, views of log events), not the columns of a table.
+- **Secrets**: stores `bao` (`{secret:bao:mount/path}`, `#field`; OpenBao or \
+HashiCorp Vault KV version 2, token from `FASTTRANSFER_SECRETS_BAO_TOKEN`, \
+`BAO_TOKEN`, `VAULT_TOKEN` or `~/.vault-token`) and `keyring` \
+(`{secret:keyring:service/account}`, Windows only); `#UserName` or another \
+field after a KeePass path (taken after the last `#`).
+- **Also from the 1.2 releases**: log backups given as paths or URLs in `uri=` \
+or `adbc.arpemsbackup.path` are applied (1.2.4+; ignored before); log backups \
+of a TDE database are read (compressed from 1.2.2, uncompressed from 1.3); \
+several certificate keys for an encrypted backup, separated by `;` (1.2.3+).
+- **Bundled drivers in 1.3.0**: ArpeMSSQL 0.8.12, ArpePGSQL 0.6.3, \
+ArpeOracle 0.5.7, ArpeNetezza 0.4.3, ArpeDb2 0.4.11, ArpeTeradata 0.4.6, \
+ArpeInformix 0.3.1, ArpeMSBackup 1.0.0, ArpeOraBackup 0.6.0.
+- **Known limitations of 1.3.0**: `Create` from a Db2 query without a user \
+temporary tablespace makes a `DATE` column `TIMESTAMP`; a parallel `orabulk` \
+load into a non-partitioned table can fail with ORA-00054.
 
 ## Parallelism in LakeXpress
 

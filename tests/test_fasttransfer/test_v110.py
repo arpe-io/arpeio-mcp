@@ -139,7 +139,7 @@ class TestRegistry:
     def test_11_series_up_to_12_same_cli_surface(self):
         """1.1.4, 1.1.6 and 1.2.0 add no connection type, method or load mode."""
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.2.0.0"
+        assert latest == "1.3.0.0"
         for version in ("1.1.4.0", "1.1.6.0", "1.2.0.0"):
             caps = VERSION_REGISTRY[version]
             assert caps.source_types == VERSION_REGISTRY["1.1.0.0"].source_types
@@ -165,8 +165,8 @@ class TestRegistry:
         assert caps.requires_license is True
 
     def test_enums_match_latest_registry(self):
-        """The schema enums are exactly what the 1.1.0 CLI accepts."""
-        caps = VERSION_REGISTRY["1.1.0.0"]
+        """The schema enums are exactly what the latest CLI accepts."""
+        caps = VERSION_REGISTRY["1.3.0.0"]
         assert {t.value for t in SourceConnectionType} == set(caps.source_types)
         assert {t.value for t in TargetConnectionType} == set(caps.target_types)
         assert {m.value for m in ParallelismMethod} == set(caps.parallelism_methods)
@@ -374,7 +374,7 @@ class TestBackupSources:
     @pytest.mark.parametrize(
         "query",
         [
-            "SELECT * FROM dbo.orders WHERE o_orderkey < 10",
+            "SELECT * FROM dbo.orders WHERE o_orderkey < 10 OR o_orderkey > 20",
             "SELECT * FROM dbo.orders o JOIN dbo.lineitem l ON o.o_orderkey = l.l_orderkey",
             "SELECT count(*) FROM dbo.orders",
             "SELECT o_orderkey AS k FROM dbo.orders",
@@ -386,15 +386,15 @@ class TestBackupSources:
         with pytest.raises(ValidationError) as exc_info:
             TransferRequest(source=_backup(source_type, query=query), target=_target("adbc_pgsql"))
         message = _errors(exc_info)
-        assert "no WHERE, no join" in message
+        assert "no function, expression, alias, join" in message
         assert BACKUP_QUERY_FORMS[source_type][1] in message
 
-    def test_top_is_for_backup_mssql_only(self):
-        with pytest.raises(ValidationError):
-            TransferRequest(
-                source=_backup("backup_rman", query="SELECT TOP 10 * FROM TPCH.ORDERS"),
-                target=_target("adbc_mssql"),
-            )
+    def test_top_is_accepted_for_backup_rman_too(self):
+        """FastTransfer 1.3 reads TOP n with both backup types."""
+        TransferRequest(
+            source=_backup("backup_rman", query="SELECT TOP 10 * FROM TPCH.ORDERS"),
+            target=_target("adbc_mssql"),
+        )
 
     @pytest.mark.parametrize("source_type", BACKUPS)
     def test_table_and_query_are_exclusive(self, source_type):
@@ -791,7 +791,8 @@ class TestPreviewTool:
         assert "directory of the backup files" in source["server"]["description"]
         assert "separated by ';'" in source["database"]["description"]
         assert "private key file" in source["user"]["description"]
-        assert "no WHERE" in source["query"]["description"]
+        assert "WHERE filters" in source["query"]["description"]
+        assert "CHANGES(" in source["query"]["description"]
         assert "adbc.arpemsbackup" in source["connect_string"]["description"]
         assert "tcp:" in source["server"]["description"]
         assert "tcp:" in target["server"]["description"]
@@ -852,7 +853,7 @@ class TestInfoTool:
         }))
         assert "l0;l1/**" in text
         assert "private key file" not in text
-        assert "TOP n" not in text
+        assert "FROMSCN:<scn>" in text
 
     @pytest.mark.asyncio
     async def test_workflow_flags_a_backup_to_a_native_target(self):
@@ -919,9 +920,9 @@ class TestDocVersions:
         assert "1.0" in FASTTRANSFER_DOC_VERSIONS
 
     def test_11_and_10_at_their_own_paths(self):
-        """1.2 is the "latest" version of the site; 1.1 moved to /1.1/, 1.0 is at /1.0/."""
+        """1.3 is the "latest" version of the site; 1.1 is at /1.1/, 1.0 at /1.0/."""
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.2": "latest"}
+        assert aliases == {"1.3": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.1", "1.1")) == (
             "https://fasttransfer-docs.arpe.io/1.1/sitemap"
         )
@@ -931,7 +932,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.2")],
+        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.3")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected
