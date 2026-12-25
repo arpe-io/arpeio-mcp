@@ -1,10 +1,10 @@
 # Changelog
 
-## [0.3.20] - unreleased
+## [0.3.20] - 2026-12-26
 
 ### Added
 
-- **FastBCP 1.9.0 support**: new registry entry `1.9.0.0`, now the latest known version (1.8.2 was release candidates only; 1.9.0 is out as `v1.9.0-rc2`, the final will have the same content). FastBCP 1.9.0 has no new command-line option. The README says "up to 1.9.0".
+- **FastBCP 1.9.0 support**: new registry entry `1.9.0.0`, now the latest known version (1.8.2 was release candidates only). FastBCP 1.9.0 has no new command-line option. The README says "up to 1.9.0".
   - **IBM Informix** (`adbc_informix`, ArpeInformix 0.3.1): new connection type, with a warning against a binary older than 1.9.0. Parquet only; `database` required; trusted authentication refused; Physical (and Ctid, Rowid, Physloc, NZDataSlice) refused; DBPartition accepted with a warning that FastBCP falls back to None. The descriptions give the DRDA listener (port 9089 by default), TLS on a `drsocssl` listener, `SELECT [SKIP n] [FIRST n | LIMIT n]`, and the INTERVAL next to a LOB column. `fastbcp_info` `action="workflow"` has an `adbc_informix` section.
   - **`odbc` on an Informix server**: a workflow section for `odbc` (Informix dialect, `Patch2=15` with IBM's Db2 ODBC/CLI driver, `DATE` written as `TIMESTAMP`, `adbc_informix` recommended).
   - **Random and RangeId**: the descriptions say the key is an integer and the rows with a NULL key go to the first chunk. Warnings against a binary older than 1.9.0: Random and RangeId leave out the rows with a NULL key (and Random those with a negative key), Random fails on SAP HANA, Ntile fails on MySQL.
