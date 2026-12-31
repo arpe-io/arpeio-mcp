@@ -16,6 +16,7 @@ from .command_builder import CommandBuilder, FastTransferError
 from .command_builder import get_supported_combinations, suggest_parallelism_method
 from .validators import (
     ADBC_TYPES,
+    is_duckdb_arrow_pair,
     BACKUP_TYPES,
     CREATE_LOAD_MODES,
     DEGREE_MAX,
@@ -144,7 +145,7 @@ def create_tools(
                             "type": {
                                 "type": "string",
                                 "enum": [e.value for e in SourceConnectionType],
-                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). The ADBC types 'adbc_mssql', 'adbc_pgsql', 'adbc_oracle', 'adbc_netezza', 'adbc_db2' (IBM Db2 for LUW, no IBM client needed), 'adbc_teradata' (FastTransfer 1.0+) and 'adbc_informix' (IBM Informix 12.10, 14.10 and 15 over DRDA, no Informix client, FastTransfer 1.3+) read through the bundled Arpe ADBC drivers; they work only with an adbc_* target (ADBC on both ends) and on Windows x64 / Linux x64. The backup types 'backup_mssql' (SQL Server .bak files: full and differential, compressed, striped, encrypted or TDE ones included) and 'backup_rman' (Oracle RMAN backup sets: full, level 0 and incremental level 1 to 4) (FastTransfer 1.1+) read the backup files without restoring them and without a database; they need an adbc_* target, take only the methods None and Physical, and run on Windows x64 / Linux x64. backup_mssql also applies log backups (.trn) and reads a table at a point in time (FastTransfer 1.1.6+); both read the changes of a table with CHANGES(...) in the query (FastTransfer 1.3+).",
+                                "description": "Source database connection type (e.g., 'pgsql' for PostgreSQL, 'mssql' for SQL Server, 'oraodp' for Oracle, 'mysql' for MySQL). The ADBC types 'adbc_mssql', 'adbc_pgsql', 'adbc_oracle', 'adbc_netezza', 'adbc_db2' (IBM Db2 for LUW, no IBM client needed), 'adbc_teradata' (FastTransfer 1.0+) and 'adbc_informix' (IBM Informix 12.10, 14.10 and 15 over DRDA, no Informix client, FastTransfer 1.3+) read through the bundled Arpe ADBC drivers; they work only with an adbc_* target, or a duckdb target (FastTransfer 1.4+), and on Windows x64 / Linux x64. The backup types 'backup_mssql' (SQL Server .bak files: full and differential, compressed, striped, encrypted or TDE ones included) and 'backup_rman' (Oracle RMAN backup sets: full, level 0 and incremental level 1 to 4) (FastTransfer 1.1+) read the backup files without restoring them and without a database; they need an adbc_* target, or duckdb (FastTransfer 1.4+), take only the methods None and Physical, and run on Windows x64 / Linux x64. backup_mssql also applies log backups (.trn) and reads a table at a point in time (FastTransfer 1.1.6+); both read the changes of a table with CHANGES(...) in the query (FastTransfer 1.3+). 'duckdb' / 'duckdbstream' read a .duckdb file, CSV, Parquet and JSON files (server ':memory:'), or a remote DuckDB with server 'quack:<host>[:<port>]' and its token as the password (FastTransfer 1.4+).",
                             },
                             "server": {
                                 "type": "string",
@@ -198,7 +199,7 @@ def create_tools(
                             "type": {
                                 "type": "string",
                                 "enum": [e.value for e in TargetConnectionType],
-                                "description": "Target database connection type (e.g., 'msbulk' for SQL Server, 'pgcopy' or 'pgsql' for PostgreSQL, 'orabulk' for Oracle, 'mysqlbulk' for MySQL). The ADBC types 'adbc_mssql', 'adbc_pgsql', 'adbc_oracle', 'adbc_netezza', 'adbc_db2', 'adbc_teradata' (FastTransfer 1.0+) and 'adbc_informix' (FastTransfer 1.3+; parallel load is faster into a round-robin fragmented table) load through the bundled Arpe ADBC drivers and work only with an adbc_* source or a backup source (backup_mssql, backup_rman; 1.1+). Use `fasttransfer_info` with action='combinations' to see valid pairs.",
+                                "description": "Target database connection type (e.g., 'msbulk' for SQL Server, 'pgcopy' or 'pgsql' for PostgreSQL, 'orabulk' for Oracle, 'mysqlbulk' for MySQL). The ADBC types 'adbc_mssql', 'adbc_pgsql', 'adbc_oracle', 'adbc_netezza', 'adbc_db2', 'adbc_teradata' (FastTransfer 1.0+) and 'adbc_informix' (FastTransfer 1.3+; parallel load is faster into a round-robin fragmented table) load through the bundled Arpe ADBC drivers and work only with an adbc_* source, a backup source (backup_mssql, backup_rman; 1.1+) or a DuckDB source (duckdb, duckdbstream; 1.4+). 'duckdb' takes a .duckdb file path, or 'quack:<host>[:<port>]' for a remote DuckDB (1.4+), as the server. Use `fasttransfer_info` with action='combinations' to see valid pairs.",
                             },
                             "server": {
                                 "type": "string",
@@ -746,7 +747,7 @@ def create_tools(
                 "- All combinations support the Append and Truncate load modes; `Create` (FastTransfer 1.1+, `Replace` is its alias) creates the target table from the source when it does not exist, with `infer_data_type` fast, allvarchar or best. It is not tested yet with ClickHouse, Netezza or SAP HANA, with Teradata as a target, or with a backup source",
                 "- Parallelism method availability depends on source database type",
                 "- `Physical` (FastTransfer 1.0+) splits on the physical row location of PostgreSQL, Oracle, SQL Server and Netezza sources; other sources use a key-based method",
-                "- ADBC (FastTransfer 1.0+): the `adbc_*` types need ADBC on both ends, an `adbc_*` source with an `adbc_*` target, and are never mixed with a native type (`adbc_informix`: FastTransfer 1.3+). Windows x64 and Linux x64 only. Db2 is a target only through `adbc_db2`; file imports (`duckdbstream`) use a native target",
+                "- ADBC (FastTransfer 1.0+): the `adbc_*` types need ADBC on both ends, an `adbc_*` source with an `adbc_*` target, and are never mixed with a native type (`adbc_informix`: FastTransfer 1.3+), except DuckDB from 1.4: `adbc_*` and backups to `duckdb`, `duckdb` / `duckdbstream` to `adbc_*`. Windows x64 and Linux x64 only. Db2 is a target only through `adbc_db2`; before 1.4 file imports (`duckdbstream`) use a native target",
                 "- Backup files (FastTransfer 1.1+): `backup_mssql` (SQL Server `.bak`) and `backup_rman` (Oracle RMAN backup sets) are read without restoring them and without a database, into an `adbc_*` target only. `server` is the directory of the backup files, `database` their names or patterns separated by `;`. Methods `None` and `Physical` only. Windows x64 and Linux x64 only",
                 "- `backup_mssql` (FastTransfer 1.1.6+): log backups (`.trn`) given with the full backup are applied, and `ASOF(ts:...)` / `ASOF(lsn:...)` at the end of the query reads the table at a point in time",
                 "- `backup_mssql` / `backup_rman` (FastTransfer 1.3+): `CHANGES(...)` after the table name in the query reads the changes of a table (`all`, `net` or `deletes_only`) between two points of its log",
@@ -880,6 +881,8 @@ def create_tools(
             f"- Secret References: {'Yes' if caps.get('supports_secret_references') else 'No'}",
             f"- Backup Changes (CHANGES in the query): {'Yes' if caps.get('supports_backup_changes') else 'No'}",
             f"- Keyring / Bao Secret Stores: {'Yes' if caps.get('supports_secret_vaults') else 'No'}",
+            f"- DuckDB with ADBC and Backup Types: {'Yes' if caps.get('supports_duckdb_arrow') else 'No'}",
+            f"- Remote DuckDB (quack:): {'Yes' if caps.get('supports_duckdb_quack') else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1131,11 +1134,25 @@ def create_tools(
         source_is_adbc = source_type in ADBC_TYPES
         target_is_adbc = target_type in ADBC_TYPES
         adbc_tip = ""
-        if source_is_backup:
+        if is_duckdb_arrow_pair(source_type, target_type):
+            adbc_tip = (
+                "- DuckDB with an `adbc_*` or backup type (FastTransfer 1.4+; refused before): the rows travel as Arrow "
+                "batches. Windows x64 and Linux x64 only (not Linux ARM64)\n"
+                "- License: the drivers need the ARPE ADBC DRIVER block in the `license_path` file\n"
+                + (
+                    "- Target `schema` and `table` are used exactly as typed: write them in their stored case. "
+                    "`use_work_tables` is refused and `batch_size` has no effect. Prefer the source `duckdbstream`: `duckdb` "
+                    "holds the whole result in memory"
+                    if target_is_adbc
+                    else "- A `.duckdb` file created by FastTransfer 1.4 cannot be opened by DuckDB 1.x, unless the "
+                    "`FASTTRANSFER_DUCKDB_STORAGE_VERSION` environment variable is `1.0`, `1.2`, `1.3`, `1.4` or `1.5`"
+                )
+            )
+        elif source_is_backup:
             if not target_is_adbc:
                 adbc_tip = (
                     f"- **This pair is refused**: a backup source (`{source_type}`) needs an `adbc_*` target "
-                    f"(adbc_mssql, adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2, adbc_teradata or adbc_informix), "
+                    f"(adbc_mssql, adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2, adbc_teradata or adbc_informix), or `duckdb` (1.4+), "
                     f"not `{target_type}`"
                 )
             else:
@@ -1161,7 +1178,7 @@ def create_tools(
             adbc_tip = (
                 f"- **This pair is refused**: ADBC connection types (adbc_*) cannot be mixed with other types "
                 f"(source `{source_type}`, target `{target_type}`). Use `adbc_*` on both the source and the target, or on neither. "
-                "Db2 to a native-only target goes through an `odbc` source; files (`duckdbstream`) load into a native target"
+                "Db2 to a native-only target goes through an `odbc` source; from FastTransfer 1.4, one of the two can be DuckDB (`duckdb`, `duckdbstream`)"
             )
         elif source_is_adbc:
             adbc_tip = (
@@ -1433,7 +1450,7 @@ def _build_transfer_explanation(request: TransferRequest) -> str:
     )
     if request.target.type.lower() in ADBC_TYPES:
         parts.append(
-            "ADBC transfer (bundled Arpe ADBC drivers on both ends): the license must hold "
+            "ADBC transfer (bundled Arpe ADBC drivers): the license must hold "
             "the ARPE ADBC DRIVER block, and the target schema and table are matched in "
             "their exact stored case"
         )

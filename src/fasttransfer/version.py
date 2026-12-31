@@ -12,6 +12,7 @@ from typing import Dict, FrozenSet, Optional
 
 from ..base.version_detector import ToolVersion
 from .validators import (
+    is_duckdb_arrow_pair,
     asof_point,
     backup_driver_option,
     backup_log_backups_as_paths,
@@ -59,6 +60,10 @@ class VersionCapabilities:
     supports_backup_changes: bool = False
     # 1.3+: the keyring and bao secret stores, and #Field on a keepass reference
     supports_secret_vaults: bool = False
+    # 1.4+: DuckDB on one side of an adbc_* or backup type
+    supports_duckdb_arrow: bool = False
+    # 1.4+: remote DuckDB, quack:<host>[:<port>] as the server
+    supports_duckdb_quack: bool = False
 
 
 # Parallel methods added after 0.16, with the first version that accepts them
@@ -100,6 +105,8 @@ SECRETS_MIN_VERSION = "1.2.0.0"
 # CHANGES(...) and WHERE on a backup query, keyring / bao stores, keepass #Field
 BACKUP_CHANGES_MIN_VERSION = "1.3.0.0"
 SECRET_VAULTS_MIN_VERSION = "1.3.0.0"
+# DuckDB with an adbc_* or backup type, remote DuckDB (quack:)
+DUCKDB_ARROW_MIN_VERSION = "1.4.0.0"
 # log backups given as paths or URLs (uri=, adbc.arpemsbackup.path) are applied
 LOG_PATHS_MIN_VERSION = "1.2.4.0"
 
@@ -538,6 +545,12 @@ VERSION_REGISTRY["1.3.0.0"] = replace(
     supports_backup_changes=True,
     supports_secret_vaults=True,
 )
+# 1.4.0: DuckDB 2.0. adbc_* and backup sources load duckdb, duckdb and
+# duckdbstream load the adbc_* targets; quack:<host>[:<port>] as the server of a
+# DuckDB type; FASTTRANSFER_DUCKDB_STORAGE_VERSION. No new command-line option.
+VERSION_REGISTRY["1.4.0.0"] = replace(
+    VERSION_REGISTRY["1.3.0.0"], supports_duckdb_arrow=True, supports_duckdb_quack=True
+)
 
 
 def check_version_compatibility(
@@ -583,6 +596,23 @@ def check_version_compatibility(
             f"Connection type '{source_type}' (source) requires FastTransfer "
             f"{BACKUP_MIN_VERSION}+, but detected version is {ver_str}"
         )
+
+    # DuckDB with an adbc_* or backup type, remote DuckDB (FastTransfer 1.4+)
+    if not capabilities.supports_duckdb_arrow and is_duckdb_arrow_pair(source_type, target_type):
+        warnings.append(
+            f"'{source_type}' to '{target_type}' requires FastTransfer "
+            f"{DUCKDB_ARROW_MIN_VERSION}+, but detected version is {ver_str}: before, "
+            f"the adbc_* and backup types do not go with DuckDB"
+        )
+    if not capabilities.supports_duckdb_quack:
+        for side, conn, conn_type in (("source", source, source_type), ("target", target, target_type)):
+            if conn_type in ("duckdb", "duckdbstream") and str(
+                conn.get("server") or ""
+            ).strip().lower().startswith("quack:"):
+                warnings.append(
+                    f"A remote DuckDB (quack:, {side}) requires FastTransfer "
+                    f"{DUCKDB_ARROW_MIN_VERSION}+, but detected version is {ver_str}"
+                )
 
     # --loadmode Create and --inferdatatype (FastTransfer 1.1+)
     load_mode = options.get("load_mode")

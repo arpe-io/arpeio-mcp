@@ -139,7 +139,7 @@ class TestRegistry:
     def test_11_series_up_to_12_same_cli_surface(self):
         """1.1.4, 1.1.6 and 1.2.0 add no connection type, method or load mode."""
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.3.0.0"
+        assert latest == "1.4.0.0"
         for version in ("1.1.4.0", "1.1.6.0", "1.2.0.0"):
             caps = VERSION_REGISTRY[version]
             assert caps.source_types == VERSION_REGISTRY["1.1.0.0"].source_types
@@ -266,7 +266,7 @@ class TestBackupSources:
         assert request.source.type == source_type
 
     @pytest.mark.parametrize("source_type", BACKUPS)
-    @pytest.mark.parametrize("target_type", ["msbulk", "pgcopy", "orabulk", "duckdb"])
+    @pytest.mark.parametrize("target_type", ["msbulk", "pgcopy", "orabulk"])
     def test_native_target_rejected(self, source_type, target_type):
         with pytest.raises(ValidationError) as exc_info:
             TransferRequest(source=_backup(source_type), target=_target(target_type))
@@ -922,7 +922,7 @@ class TestDocVersions:
     def test_11_and_10_at_their_own_paths(self):
         """1.3 is the "latest" version of the site; 1.1 is at /1.1/, 1.0 at /1.0/."""
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.3": "latest"}
+        assert aliases == {"1.4": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.1", "1.1")) == (
             "https://fasttransfer-docs.arpe.io/1.1/sitemap"
         )
@@ -932,7 +932,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.3")],
+        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.4")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected

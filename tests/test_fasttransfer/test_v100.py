@@ -177,7 +177,7 @@ class TestAdbcTypes:
         assert request.source.type == source_type
         assert request.target.type == target_type
 
-    @pytest.mark.parametrize("target_type", ["msbulk", "pgcopy", "orabulk", "duckdb"])
+    @pytest.mark.parametrize("target_type", ["msbulk", "pgcopy", "orabulk"])
     def test_adbc_source_with_native_target_rejected(self, target_type):
         with pytest.raises(ValidationError) as exc:
             TransferRequest(
@@ -187,7 +187,7 @@ class TestAdbcTypes:
         assert "cannot be mixed" in _errors(exc)
         assert "adbc_db2" in _errors(exc)
 
-    @pytest.mark.parametrize("source_type", ["mssql", "pgsql", "duckdbstream", "odbc"])
+    @pytest.mark.parametrize("source_type", ["mssql", "pgsql", "odbc"])
     def test_native_source_with_adbc_target_rejected(self, source_type):
         extra = {"dsn": "MyDsn", "server": None} if source_type == "odbc" else {}
         with pytest.raises(ValidationError) as exc:
@@ -894,7 +894,7 @@ class TestDocVersions:
 
     def test_10_and_018_at_their_own_paths(self):
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.3": "latest"}
+        assert aliases == {"1.4": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.0", "1.0")) == (
             "https://fasttransfer-docs.arpe.io/1.0/sitemap"
         )
@@ -904,7 +904,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), ("0.17.1.0", "0.17"), (None, "1.3")],
+        [("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), ("0.17.1.0", "0.17"), (None, "1.4")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected
