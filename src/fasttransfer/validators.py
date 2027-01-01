@@ -111,7 +111,8 @@ ADBC_NATIVE_TYPES = {
 
 # Every ADBC connection type (FastTransfer 1.0+, adbc_informix 1.3+); adbc_db2
 # and adbc_informix have no native twin.
-# ADBC moves Arrow batches from one driver to the other: both ends must be adbc_*.
+# ADBC moves Arrow batches from one driver to the other: both ends must be adbc_*,
+# or one of them DuckDB (FastTransfer 1.4+).
 ADBC_TYPES = frozenset([*ADBC_NATIVE_TYPES, "adbc_db2", "adbc_informix"])
 
 # ADBC types whose driver has no integrated / Kerberos logon.
@@ -119,8 +120,19 @@ NO_TRUSTED_AUTH_TYPES = frozenset(["adbc_netezza", "adbc_informix"])
 
 # Backup source types (FastTransfer 1.1+): --sourceserver is the directory of
 # the backup files and --sourcedatabase their names or patterns. The drivers
-# return Arrow batches, which only an adbc_* target loads.
+# return Arrow batches, which only an adbc_* target loads, or duckdb (1.4+).
 BACKUP_TYPES = frozenset(["backup_mssql", "backup_rman"])
+
+# DuckDB on one side of an adbc_* or backup type (FastTransfer 1.4+)
+DUCKDB_SOURCE_TYPES = frozenset(["duckdb", "duckdbstream"])
+DUCKDB_TARGET_TYPE = "duckdb"
+
+
+def is_duckdb_arrow_pair(source_type: str, target_type: str) -> bool:
+    """True for a pair that needs FastTransfer 1.4: DuckDB with an adbc_* or a backup type."""
+    return (
+        target_type == DUCKDB_TARGET_TYPE and source_type in ADBC_TYPES | BACKUP_TYPES
+    ) or (source_type in DUCKDB_SOURCE_TYPES and target_type in ADBC_TYPES)
 
 # Parallel methods of a backup source: a backup has no SQL engine to split it.
 BACKUP_METHODS = ("None", "Physical")
@@ -495,8 +507,9 @@ class ConnectionConfig(BaseModel):
     def validate_authentication(self):
         """Ensure either credentials or trusted auth is provided."""
         # Backup files have no database login (user / password are the private
-        # key of an encrypted backup_mssql backup)
-        if self.type.lower() in BACKUP_TYPES:
+        # key of an encrypted backup_mssql backup). DuckDB has none either: the
+        # password alone is the token of a remote DuckDB (quack:)
+        if self.type.lower() in BACKUP_TYPES | DUCKDB_SOURCE_TYPES:
             return self
         if not self.trusted_auth and not self.connect_string and not self.dsn:
             if not self.user:
@@ -639,7 +652,7 @@ class TransferRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_adbc_pairing(self):
-        """ADBC connection types work only as a pair (FastTransfer 1.0+)."""
+        """ADBC connection types work as a pair (FastTransfer 1.0+), or with DuckDB (1.4+)."""
         source_type = self.source.type.lower()
         target_type = self.target.type.lower()
         source_is_adbc = source_type in ADBC_TYPES
@@ -650,26 +663,35 @@ class TransferRequest(BaseModel):
                 f"cannot be a target"
             )
         # Backup sources (FastTransfer 1.1+) return Arrow batches, which only
-        # an ADBC target loads
-        if source_type in BACKUP_TYPES:
+        # an ADBC target loads, or duckdb (1.4+)
+        if is_duckdb_arrow_pair(source_type, target_type):
+            pass
+        elif source_type in BACKUP_TYPES:
             if not target_is_adbc:
                 raise ValueError(
                     f"Source type {self.source.type} reads a backup, which returns "
                     f"Arrow batches: the target must be an ADBC type (adbc_mssql, "
                     f"adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2, "
-                    f"adbc_teradata or adbc_informix), not {self.target.type}"
+                    f"adbc_teradata or adbc_informix) or duckdb (1.4+), not {self.target.type}"
                 )
         elif source_is_adbc != target_is_adbc:
             raise ValueError(
                 f"ADBC connection types (adbc_*) cannot be mixed with other types: "
                 f"source is {self.source.type}, target is {self.target.type}. "
-                f"Use adbc_* on both the source and the target, or on neither"
+                f"Use adbc_* on both the source and the target, or on neither "
+                f"(from FastTransfer 1.4, one of the two can be DuckDB)"
             )
         if target_is_adbc and self.options.use_work_tables:
             raise ValueError(
                 f"use_work_tables is not available with an ADBC target "
                 f"({self.target.type}): the parallel streams load the target table directly"
             )
+        if (
+            target_type == DUCKDB_TARGET_TYPE
+            and (self.target.server or "").strip().lower().startswith("quack:")
+            and self.options.use_work_tables
+        ):
+            raise ValueError("use_work_tables is not available with a remote DuckDB target (quack:)")
         return self
 
     @model_validator(mode="after")

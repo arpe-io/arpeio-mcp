@@ -244,6 +244,8 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_secret_references": caps.supports_secret_references,
             "supports_backup_changes": caps.supports_backup_changes,
             "supports_secret_vaults": caps.supports_secret_vaults,
+            "supports_duckdb_arrow": caps.supports_duckdb_arrow,
+            "supports_duckdb_quack": caps.supports_duckdb_quack,
         }
 
 
@@ -274,6 +276,7 @@ def get_supported_combinations() -> Dict[str, List[str]]:
             "ClickHouse",
             "SAP HANA",
             "Teradata",
+            "every adbc_* type (FastTransfer 1.4+)",
         ],
         "DuckDB Stream (File Import)": [
             "DuckDB",
@@ -284,6 +287,7 @@ def get_supported_combinations() -> Dict[str, List[str]]:
             "ClickHouse",
             "SAP HANA",
             "Teradata",
+            "every adbc_* type (FastTransfer 1.4+)",
         ],
         "MySQL": [
             "MySQL",
@@ -357,7 +361,7 @@ def get_supported_combinations() -> Dict[str, List[str]]:
         # both ends: any adbc_* source with any adbc_* target, never mixed
         # with a native type. Windows x64 and Linux x64 only.
         "ADBC (adbc_mssql, adbc_pgsql, adbc_oracle, adbc_netezza, adbc_db2, "
-        "adbc_teradata, and adbc_informix from 1.3; FastTransfer 1.0+, adbc_* on both ends)": [
+        "adbc_teradata, and adbc_informix from 1.3; FastTransfer 1.0+, adbc_* on both ends, or duckdb as the target from 1.4)": [
             "SQL Server (adbc_mssql)",
             "PostgreSQL (adbc_pgsql)",
             "Oracle (adbc_oracle)",
@@ -365,13 +369,14 @@ def get_supported_combinations() -> Dict[str, List[str]]:
             "IBM Db2 for LUW (adbc_db2)",
             "Teradata (adbc_teradata)",
             "IBM Informix (adbc_informix)",
+            "DuckDB (duckdb, FastTransfer 1.4+)",
         ],
         # FastTransfer 1.1+: backup files read without restoring them, by the
         # bundled backup drivers. Source only; the target is an adbc_* type.
         # backup_mssql also applies log backups (.trn) and reads a point in
         # time (1.1.6+).
         "Backup files (backup_mssql: SQL Server .bak; backup_rman: Oracle RMAN "
-        "backup sets; FastTransfer 1.1+, adbc_* target only)": [
+        "backup sets; FastTransfer 1.1+, adbc_* target, or duckdb from 1.4)": [
             "SQL Server (adbc_mssql)",
             "PostgreSQL (adbc_pgsql)",
             "Oracle (adbc_oracle)",
@@ -379,6 +384,7 @@ def get_supported_combinations() -> Dict[str, List[str]]:
             "IBM Db2 for LUW (adbc_db2)",
             "Teradata (adbc_teradata)",
             "IBM Informix (adbc_informix)",
+            "DuckDB (duckdb, FastTransfer 1.4+)",
         ],
     }
 

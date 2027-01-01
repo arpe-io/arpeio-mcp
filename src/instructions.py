@@ -486,10 +486,11 @@ target types backed by the Arpe ADBC drivers bundled in FastTransfer \
 (ArpeMSSQL 0.8.2, ArpePGSQL 0.5.4, ArpeOracle 0.4.7, ArpeNetezza 0.3.11, \
 ArpeDb2 0.4.2, ArpeTeradata 0.3.8 in 1.0.0). ADBC is needed on both ends: an \
 `adbc_*` source with an `adbc_*` target, never mixed with a native type (the \
-run is refused before anything is truncated). Windows x64 and Linux x64 only. \
+run is refused before anything is truncated); from 1.4 one of the two can be \
+DuckDB. Windows x64 and Linux x64 only. \
 So Db2 is a target only from an `adbc_*` source, Db2 to a native-only target \
-(MySQL...) goes through `odbc`, and file imports (`duckdbstream`) use a native \
-target.
+(MySQL...) goes through `odbc`, and before 1.4 file imports (`duckdbstream`) \
+use a native target.
 - **When to use them**: when the user asks for ADBC, when Db2 is one end and \
 the other end is one of the six engines, or when the table is known to hit a \
 limitation of the native pair (below, e.g. the column types named there). \
@@ -700,6 +701,37 @@ ArpeInformix 0.3.1, ArpeMSBackup 1.0.0, ArpeOraBackup 0.6.0.
 - **Known limitations of 1.3.0**: `Create` from a Db2 query without a user \
 temporary tablespace makes a `DATE` column `TIMESTAMP`; a parallel `orabulk` \
 load into a non-partitioned table can fail with ORA-00054.
+
+## FastTransfer 1.4 notes
+
+- **DuckDB 2.0**, with the `adbc_*` and backup types: `adbc_*`, `backup_mssql` and \
+`backup_rman` load `duckdb`, and `duckdb` / `duckdbstream` (CSV, Parquet, JSON \
+files included) load every `adbc_*` target, Db2 and Informix included. Faster \
+than the native types; the license needs the ADBC driver block.
+- **DuckDB or files to a `.duckdb` file**: one statement run by DuckDB; the \
+parallel method, degree and work tables are not used.
+- **Remote DuckDB** (Quack): `server` = `quack:<host>[:<port>]` (port 9494 by \
+default), `password` = the token of `quack_serve`. Nothing is downloaded. Windows \
+x64 and Linux x64; same DuckDB version on the server; no `use_work_tables`.
+- **Teradata target** (`teradata`, `adbc_teradata`): loaded through staging tables, \
+several times faster. A parallel load creates and drops tables `FT_staging_...` in \
+the target database, or uses volatile tables when it cannot; otherwise volatile \
+tables. `FASTTRANSFER_TERADATA_STAGING_TABLE` (`none`, `volatile`, `permanent`) \
+chooses. Duplicate rows that a `SET` table drops end the run in error.
+- **SAP HANA target** (`hanabulk`): `batch_size` is 2000 by default and can be left \
+out. Before 1.4 always set it (2000 to 5000): with the default the load seems to \
+hang, and a DuckDB source is refused.
+- **Behaviour changes**: a new `.duckdb` file cannot be opened by DuckDB 1.x \
+unless `FASTTRANSFER_DUCKDB_STORAGE_VERSION` is `1.0` to `1.5`; a `.duckdb` source \
+is read-only (`ACCESS_MODE=READ_WRITE` in the `connect_string` to write); a \
+refused row stops a `duckdb` target (1.3 lost it with exit code 0); a \
+`TIMESTAMPTZ` from DuckDB is loaded in UTC; a `DECIMAL` above 28 digits from \
+DuckDB or SAP HANA stops `pgsql`, `hanabulk`, `nzbulk` and `teradata` (use `pgcopy` or \
+`adbc_*`); `FastTransfer_Settings.json` next to the executable is read.
+- **Fixed**: `Create` from a Db2 query without a user temporary tablespace; \
+`oradirect` with a `TIMESTAMP` column; a `DECIMAL` above 28 digits from SAP HANA, \
+rounded without an error; `Create` from SAP HANA, which added a `$rowid$` column.
+- **Bundled drivers in 1.4.0**: those of 1.3.0.
 
 ## Parallelism in LakeXpress
 
