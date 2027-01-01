@@ -744,7 +744,7 @@ def create_tools(
         response.extend(
             [
                 "## Notes:",
-                "- All combinations support the Append and Truncate load modes; `Create` (FastTransfer 1.1+, `Replace` is its alias) creates the target table from the source when it does not exist, with `infer_data_type` fast, allvarchar or best. It is not tested yet with ClickHouse, Netezza or SAP HANA, with Teradata as a target, or with a backup source",
+                "- All combinations support the Append and Truncate load modes; `Create` (FastTransfer 1.1+, `Replace` is its alias) creates the target table from the source when it does not exist, with `infer_data_type` fast, allvarchar or best. It is not tested yet with ClickHouse, Netezza or a backup source; with SAP HANA use FastTransfer 1.4+",
                 "- Parallelism method availability depends on source database type",
                 "- `Physical` (FastTransfer 1.0+) splits on the physical row location of PostgreSQL, Oracle, SQL Server and Netezza sources; other sources use a key-based method",
                 "- ADBC (FastTransfer 1.0+): the `adbc_*` types need ADBC on both ends, an `adbc_*` source with an `adbc_*` target, and are never mixed with a native type (`adbc_informix`: FastTransfer 1.3+), except DuckDB from 1.4: `adbc_*` and backups to `duckdb`, `duckdb` / `duckdbstream` to `adbc_*`. Windows x64 and Linux x64 only. Db2 is a target only through `adbc_db2`; before 1.4 file imports (`duckdbstream`) use a native target",

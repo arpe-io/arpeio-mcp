@@ -93,3 +93,4 @@ def test_combinations_and_instructions():
     combinations = get_supported_combinations()
     assert any("adbc_*" in t for t in combinations["DuckDB"])
     assert "FastTransfer 1.4 notes" in INSTRUCTIONS
+    assert "FASTTRANSFER_TERADATA_STAGING_TABLE" in INSTRUCTIONS

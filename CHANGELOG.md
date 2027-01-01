@@ -7,6 +7,7 @@
 - **FastTransfer 1.4.0 support**: new registry entry `1.4.0.0`, now the latest known version. No new command-line option.
   - **DuckDB with the ADBC and backup types**: `adbc_*`, `backup_mssql` and `backup_rman` to `duckdb`, `duckdb` and `duckdbstream` to `adbc_*` are accepted, with a warning against a binary older than 1.4.0. They were refused.
   - **Remote DuckDB** (`quack:<host>[:<port>]` as the server): described, with a warning against a binary older than 1.4.0; `use_work_tables` refused with it as a target.
+  - **Teradata and SAP HANA targets**: the staging tables of a Teradata target (`FASTTRANSFER_TERADATA_STAGING_TABLE`) and the batch size of `hanabulk` are described in the server instructions.
   - A "FastTransfer 1.4 notes" section in the server instructions, and `action="version"` capabilities gain `supports_duckdb_arrow` and `supports_duckdb_quack`.
 
 ### Changed

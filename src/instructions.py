@@ -713,15 +713,24 @@ parallel method, degree and work tables are not used.
 - **Remote DuckDB** (Quack): `server` = `quack:<host>[:<port>]` (port 9494 by \
 default), `password` = the token of `quack_serve`. Nothing is downloaded. Windows \
 x64 and Linux x64; same DuckDB version on the server; no `use_work_tables`.
+- **Teradata target** (`teradata`, `adbc_teradata`): loaded through staging tables, \
+several times faster. A parallel load creates and drops tables `FT_staging_...` in \
+the target database, or uses volatile tables when it cannot; otherwise volatile \
+tables. `FASTTRANSFER_TERADATA_STAGING_TABLE` (`none`, `volatile`, `permanent`) \
+chooses. Duplicate rows that a `SET` table drops end the run in error.
+- **SAP HANA target** (`hanabulk`): `batch_size` is 2000 by default and can be left \
+out. Before 1.4 always set it (2000 to 5000): with the default the load seems to \
+hang, and a DuckDB source is refused.
 - **Behaviour changes**: a new `.duckdb` file cannot be opened by DuckDB 1.x \
 unless `FASTTRANSFER_DUCKDB_STORAGE_VERSION` is `1.0` to `1.5`; a `.duckdb` source \
 is read-only (`ACCESS_MODE=READ_WRITE` in the `connect_string` to write); a \
 refused row stops a `duckdb` target (1.3 lost it with exit code 0); a \
 `TIMESTAMPTZ` from DuckDB is loaded in UTC; a `DECIMAL` above 28 digits from \
-DuckDB stops `pgsql`, `hanabulk`, `nzbulk` and `teradata` (use `pgcopy` or \
+DuckDB or SAP HANA stops `pgsql`, `hanabulk`, `nzbulk` and `teradata` (use `pgcopy` or \
 `adbc_*`); `FastTransfer_Settings.json` next to the executable is read.
 - **Fixed**: `Create` from a Db2 query without a user temporary tablespace; \
-`oradirect` with a `TIMESTAMP` column.
+`oradirect` with a `TIMESTAMP` column; a `DECIMAL` above 28 digits from SAP HANA, \
+rounded without an error; `Create` from SAP HANA, which added a `$rowid$` column.
 - **Bundled drivers in 1.4.0**: those of 1.3.0.
 
 ## Parallelism in LakeXpress
