@@ -104,7 +104,7 @@ class TestRegistry:
 
     def test_older_entries_have_no_informix(self):
         for version, caps in VERSION_REGISTRY.items():
-            if version not in ("1.3.0.0", "1.4.0.0"):
+            if version not in ("1.3.0.0", "1.4.0.0", "1.5.0.0"):
                 assert "adbc_informix" not in caps.source_types | caps.target_types
 
     def test_capabilities_are_reported(self):

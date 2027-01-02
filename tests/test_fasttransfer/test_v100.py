@@ -894,7 +894,7 @@ class TestDocVersions:
 
     def test_10_and_018_at_their_own_paths(self):
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.4": "latest"}
+        assert aliases == {"1.5": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.0", "1.0")) == (
             "https://fasttransfer-docs.arpe.io/1.0/sitemap"
         )
@@ -904,7 +904,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), ("0.17.1.0", "0.17"), (None, "1.4")],
+        [("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), ("0.17.1.0", "0.17"), (None, "1.5")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected

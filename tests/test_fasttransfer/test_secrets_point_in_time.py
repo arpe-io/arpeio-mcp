@@ -121,9 +121,9 @@ def _warnings(params, version):
 
 
 class TestRegistry:
-    def test_latest_is_140(self):
+    def test_latest_is_150(self):
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.4.0.0"
+        assert latest == "1.5.0.0"
 
     @pytest.mark.parametrize(
         "version,declared,point,tls,secrets",
@@ -686,12 +686,12 @@ class TestInstructions:
 
 class TestDocVersions:
     def test_13_is_the_latest_doc_version(self):
-        assert FASTTRANSFER_DOC_VERSIONS[-1] == "1.4"
+        assert FASTTRANSFER_DOC_VERSIONS[-1] == "1.5"
 
     def test_13_served_at_latest_and_12_at_its_own_path(self):
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.4": "latest"}
-        assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.4", "1.4")) == (
+        assert aliases == {"1.5": "latest"}
+        assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.5", "1.5")) == (
             "https://fasttransfer-docs.arpe.io/latest/sitemap"
         )
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.2", "1.2")) == (
@@ -703,7 +703,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.3.0.0", "1.3"), ("1.2.0.0", "1.2"), ("1.1.6.0", "1.1"), ("1.1.0.0", "1.1"), ("1.4.0.0", "1.4"), (None, "1.4")],
+        [("1.3.0.0", "1.3"), ("1.2.0.0", "1.2"), ("1.1.6.0", "1.1"), ("1.1.0.0", "1.1"), ("1.4.0.0", "1.4"), ("1.5.0.0", "1.5"), (None, "1.5")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected

@@ -733,6 +733,42 @@ DuckDB or SAP HANA stops `pgsql`, `hanabulk`, `nzbulk` and `teradata` (use `pgco
 rounded without an error; `Create` from SAP HANA, which added a `$rowid$` column.
 - **Bundled drivers in 1.4.0**: those of 1.3.0.
 
+## FastTransfer 1.5 notes
+
+- **`load_mode` Merge** (upsert, 1.5+): the source rows go to a staging table, \
+with the parallel method asked for, then one transaction updates the rows whose \
+key is in the target and inserts the others. The target table must exist (load it \
+once with `Create`, then add its primary key). `key_columns` (`--keycolumns`, \
+`"order_id, line_number"`) gives the key, else the primary key of the target. A \
+duplicate or NULL key in the source rows stops the run (exit 2) before the target \
+is touched. A target column that the source does not have keeps its value in the \
+rows updated. Every source and target type (not tested on Netezza). Use it for \
+"upsert", "incremental", "only what changed"; when a large part of the table \
+changed, `Truncate` can be as fast.
+- **`Merge` keeps the target rows absent from the source.** Rows are deleted only \
+with `backup_mssql` / `backup_rman` and `CHANGES(..., MODE:net)`, for the rows \
+whose `__action` is `D`: with `*` or `__action` in the query, `map_method` `Name`, \
+and the primary key of the source as the key. Start each run where the previous one \
+ended (`TOLSN` / `TOSCN` of one run = `FROMLSN` / `FROMSCN` of the next): a row \
+inserted then deleted in the window is not in the net changes. `WHERE __action IN \
+('I', 'U')` keeps the deleted rows. `MODE:all` and `MODE:deletes_only` are refused.
+- **ClickHouse** has no transaction: `Merge` only inserts into a \
+`ReplacingMergeTree` ordered by the key (read it with `FINAL`); another `MergeTree` \
+needs `key_columns`, gets a delete then an insert, and is refused with replicas.
+- **Staging table of `Merge`**: temporary without a parallel method, a permanent \
+table of the target schema with one. `FASTTRANSFER_MERGE_TEMP_TABLE_TYPE` (`auto`, \
+`volatile`, `permanent`, `global_temporary`), `FASTTRANSFER_MERGE_TEMP_TABLE_SCHEMA` \
+and `FASTTRANSFER_MERGE_TEMP_TABLE_DATASPACE` (tablespace, filegroup, dbspace, \
+storage policy) change it.
+- **Source query**: `UNION`, `INTERSECT`, `EXCEPT` / `MINUS` and `WITH` with method \
+None, `Create` included; a set operation with a parallel method is refused. Before \
+1.5 a set operation stops with "Specified cast is not valid".
+- **`map_method`** works the same way on every target. Behaviour change: `Position`, \
+the default, used to match the names on `pgsql`, `oradirect` and `teradata` targets: \
+give `Name` to keep it. Fixed: `Name` from `pgcopy` to `pgcopy` and with a `pgsql` \
+target loaded columns in another order into the wrong ones, without an error.
+- **Bundled drivers in 1.5.0**: those of 1.3.0.
+
 ## Parallelism in LakeXpress
 
 LakeXpress does NOT accept `--parallelmethod`, `--parallelkey`, or \
