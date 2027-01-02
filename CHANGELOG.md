@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.22] - unreleased
+
+### Added
+
+- **FastTransfer 1.5.0 support**: new registry entry `1.5.0.0`, now the latest known version.
+  - **Load mode `Merge`** and `key_columns` (`--keycolumns`): update the rows whose key is in the target, insert the others; with a warning against a binary older than 1.5.0. With a backup source, `CHANGES(...)` must be `MODE:net`, and the rows deleted in the source are deleted from the target.
+  - **Column mapping**: a warning when `map_method` `Name` is used with a `pgsql` target, or from `pgcopy` to `pgcopy`, and a binary older than 1.5.0: values could go to the wrong columns.
+  - A "FastTransfer 1.5 notes" section in the server instructions (merge, staging table variables, `UNION` and `WITH` in the source query, mapping), and `action="version"` capabilities gain `supports_merge_load_mode`.
+
+### Changed
+
+- The FastTransfer documentation search takes 1.5 as the version served at `/latest/`; 1.4 is at `/1.4/`.
+
 ## [0.3.21] - 2027-01-01
 
 ### Added

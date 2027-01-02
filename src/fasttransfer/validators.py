@@ -361,10 +361,13 @@ class LoadMode(str, Enum):
     CREATE = "Create"
     # Alias of Create from 1.1 (it behaved like Append before).
     REPLACE = "Replace"
+    # FastTransfer 1.5+: update the rows whose key is in the target, insert the others
+    MERGE = "Merge"
 
 
 # Load modes that create the target table when it is missing (FastTransfer 1.1+)
 CREATE_LOAD_MODES = frozenset(["Create", "Replace"])
+MERGE_LOAD_MODE = "Merge"
 
 
 class InferDataType(str, Enum):
@@ -534,7 +537,11 @@ class TransferOptions(BaseModel):
     )
     load_mode: LoadMode = Field(
         LoadMode.APPEND,
-        description="Load mode: Append, Truncate, Create (1.1+) or Replace (alias of Create)",
+        description="Load mode: Append, Truncate, Create (1.1+), Merge (1.5+) or Replace (alias of Create)",
+    )
+    key_columns: Optional[str] = Field(
+        None,
+        description="With load mode Merge, the target columns that identify a row, separated by commas",
     )
     infer_data_type: Optional[InferDataType] = Field(
         None,
@@ -750,6 +757,23 @@ class TransferRequest(BaseModel):
                     f"DISTINCT, GROUP BY, ORDER BY, OR or UNION); give 'schema' and 'table' "
                     f"to read the whole table"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def validate_merge_of_changes(self):
+        """Merge with the changes of a backup (1.5+): MODE:net, and __action in the query."""
+        source_type = self.source.type.lower()
+        if self.options.load_mode.value != MERGE_LOAD_MODE or source_type not in BACKUP_TYPES:
+            return self
+        driver = "arpeorabackup" if source_type == "backup_rman" else "arpemsbackup"
+        changes = changes_of(self.source.query, source_type) or backup_driver_option(
+            self.source.connect_string, "changes", driver
+        )
+        if changes and not re.search(r"\bMODE\s*:\s*'?net\b", changes, re.IGNORECASE):
+            raise ValueError(
+                "load_mode 'Merge' takes the net changes of a backup only, one row per key: "
+                "write CHANGES(..., MODE:net)"
+            )
         return self
 
     @model_validator(mode="after")

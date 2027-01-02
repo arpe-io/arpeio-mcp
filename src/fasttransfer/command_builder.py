@@ -183,6 +183,10 @@ class CommandBuilder(BaseCommandBuilder):
         # Load mode
         params.extend(["--loadmode", options.load_mode.value])
 
+        # Key of load mode Merge (FastTransfer 1.5+)
+        if options.key_columns:
+            params.extend(["--keycolumns", options.key_columns])
+
         # Type inference of load mode Create (FastTransfer 1.1+)
         if options.infer_data_type:
             params.extend(["--inferdatatype", options.infer_data_type.value])
@@ -246,6 +250,7 @@ class CommandBuilder(BaseCommandBuilder):
             "supports_secret_vaults": caps.supports_secret_vaults,
             "supports_duckdb_arrow": caps.supports_duckdb_arrow,
             "supports_duckdb_quack": caps.supports_duckdb_quack,
+            "supports_merge_load_mode": caps.supports_merge_load_mode,
         }
 
 

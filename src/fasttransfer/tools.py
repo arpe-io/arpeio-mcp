@@ -19,6 +19,7 @@ from .validators import (
     is_duckdb_arrow_pair,
     BACKUP_TYPES,
     CREATE_LOAD_MODES,
+    MERGE_LOAD_MODE,
     DEGREE_MAX,
     DEGREE_MIN,
     PHYSICAL_METHODS,
@@ -212,7 +213,7 @@ def create_tools(
                             "schema": {"type": "string", "description": "Target schema name. Required: FastTransfer stops with 'Target Schema is mandatory' without it (for example 'dbo' on SQL Server, 'public' on PostgreSQL, 'main' on DuckDB). It must exist, also with load_mode Create. With an adbc_* target it is used exactly as typed (quoted identifier): write it in its stored case."},
                             "table": {
                                 "type": "string",
-                                "description": "Target table name. The table must already exist in the target database, unless load_mode is Create (FastTransfer 1.1+), which creates it from the source. With an adbc_* target it is used exactly as typed (quoted identifier): write it in its stored case ('ORDERS' on Oracle, Db2 and Teradata; 'orders' on PostgreSQL and Informix).",
+                                "description": "Target table name. The table must already exist in the target database, unless load_mode is Create (FastTransfer 1.1+), which creates it from the source (not with Merge). With an adbc_* target it is used exactly as typed (quoted identifier): write it in its stored case ('ORDERS' on Oracle, Db2 and Teradata; 'orders' on PostgreSQL and Informix).",
                             },
                             "user": {"type": "string", "description": "Database username. Required unless using trusted_auth or connect_string."},
                             "password": {"type": "string", "description": "Database password. Required when user is provided and not using trusted_auth. FastTransfer 1.2+: a secret reference instead of the password, as the whole value: '{secret:<store>:<path>}' or '{secret:<path>}' (default store: wincred on Windows, file on Linux); stores env (an environment variable of the FastTransfer process), wincred (Windows Credential Manager generic credential, Windows only), keyring ('service/account', as the Rust keyring crate writes it; Windows only; 1.3+), keepass ('Group/Sub/Title' or 'uuid:<UUID>' in a KeePass database set by FASTTRANSFER_SECRETS_KEEPASS_FILE; 1.3+: '#UserName' or another field name after it, taken after the last '#'), file (a file of $CREDENTIALS_DIRECTORY, else /run/secrets: systemd credentials, Docker / Kubernetes secrets) and bao ('mount/path', '#field' for another field than password: a KV version 2 secret of OpenBao or HashiCorp Vault, FASTTRANSFER_SECRETS_BAO_ADDR / _TOKEN or BAO_* / VAULT_*; 1.3+). FastTransfer reads it before connecting and logs only its name; the preview shows it unmasked. Refused with a connect_string on the same side: put the reference in the connect_string. Older versions take it literally as the password."},
@@ -257,8 +258,12 @@ def create_tools(
                             "load_mode": {
                                 "type": "string",
                                 "enum": [e.value for e in LoadMode],
-                                "description": "Load mode. Append: add rows to existing data (safe, default). Truncate: delete all existing rows before loading (use when you want a full refresh). Create (FastTransfer 1.1+): create the target table from the source when it does not exist, then load it; when it exists (name exactly as typed) it is truncated and loaded, its structure kept; a table that exists only in another case is an error. The created table has the column names and order of the source, every column nullable, no key, index or constraint; the target schema must exist. Replace: alias of Create from 1.1 (before 1.1 it behaved like Append). Choose Truncate for idempotent full-table reloads of an existing table, Create when the target table may not exist yet, Append for incremental loads.",
+                                "description": "Load mode. Append: add rows to existing data (safe, default). Truncate: delete all existing rows before loading (use when you want a full refresh). Create (FastTransfer 1.1+): create the target table from the source when it does not exist, then load it; when it exists (name exactly as typed) it is truncated and loaded, its structure kept; a table that exists only in another case is an error. The created table has the column names and order of the source, every column nullable, no key, index or constraint; the target schema must exist. Replace: alias of Create from 1.1 (before 1.1 it behaved like Append). Merge (FastTransfer 1.5+; an upsert): update the rows whose key is in the target and insert the others, in one transaction, through a staging table; the target table must exist, the key is key_columns or its primary key, duplicate or NULL keys in the source rows stop the run before the target is touched, and the target rows absent from the source are kept (rows are deleted only with a backup source and CHANGES(..., MODE:net)). Choose Truncate for idempotent full-table reloads of an existing table, Create when the target table may not exist yet, Merge to apply changed and new rows to an existing table, Append to add rows that are all new.",
                                 "default": "Append",
+                            },
+                            "key_columns": {
+                                "type": "string",
+                                "description": "With load_mode Merge (FastTransfer 1.5+), the target columns that identify a row, separated by commas: 'order_id' or 'order_id, line_number'; a name holding a comma goes in double quotes. Left out: the primary key of the target table (required on a ClickHouse table that is not a ReplacingMergeTree ordered by the key). Never guess it: take the primary key of the table, or ask. Ignored with a warning with another load mode.",
                             },
                             "infer_data_type": {
                                 "type": "string",
@@ -272,7 +277,7 @@ def create_tools(
                             "map_method": {
                                 "type": "string",
                                 "enum": [e.value for e in MapMethod],
-                                "description": "Column mapping method. Position: maps columns by ordinal position (source col 1 to target col 1, etc.). Name: maps columns by matching column names (order-independent, safer when schemas differ).",
+                                "description": "Column mapping method. Position: maps columns by ordinal position (source col 1 to target col 1, etc.). Name: maps columns by matching column names (order-independent, safer when schemas differ); the columns of one side only are left out. Both work the same way on every target from FastTransfer 1.5; before, Name from pgcopy to pgcopy and with a pgsql target could load values into the wrong columns without an error, and Position matched the names on pgsql, oradirect and teradata targets.",
                                 "default": "Position",
                             },
                             "run_id": {
@@ -285,7 +290,7 @@ def create_tools(
                             },
                             "use_work_tables": {
                                 "type": "boolean",
-                                "description": "Use intermediate work tables before final insert. For a SQL Server Clustered Columnstore Index (CCI) target, on FastTransfer 1.0+ only: before 1.0 the merge into an msbulk or pgcopy target fails, nothing is loaded and the exit code is still 0. Refused with an adbc_* target (the parallel streams load the target table directly). Not needed for heap or rowstore targets.",
+                                "description": "Use intermediate work tables before final insert. For a SQL Server Clustered Columnstore Index (CCI) target, on FastTransfer 1.0+ only: before 1.0 the merge into an msbulk or pgcopy target fails, nothing is loaded and the exit code is still 0. Refused with an adbc_* target (the parallel streams load the target table directly). Not used with load_mode Merge. Not needed for heap or rowstore targets.",
                             },
                             "settings_file": {
                                 "type": "string",
@@ -745,12 +750,13 @@ def create_tools(
             [
                 "## Notes:",
                 "- All combinations support the Append and Truncate load modes; `Create` (FastTransfer 1.1+, `Replace` is its alias) creates the target table from the source when it does not exist, with `infer_data_type` fast, allvarchar or best. It is not tested yet with ClickHouse, Netezza or a backup source; with SAP HANA use FastTransfer 1.4+",
+                "- `Merge` (FastTransfer 1.5+) updates the rows whose key (`key_columns`, or the primary key of the target) is in the target and inserts the others. Every source and target type; not tested with Netezza",
                 "- Parallelism method availability depends on source database type",
                 "- `Physical` (FastTransfer 1.0+) splits on the physical row location of PostgreSQL, Oracle, SQL Server and Netezza sources; other sources use a key-based method",
                 "- ADBC (FastTransfer 1.0+): the `adbc_*` types need ADBC on both ends, an `adbc_*` source with an `adbc_*` target, and are never mixed with a native type (`adbc_informix`: FastTransfer 1.3+), except DuckDB from 1.4: `adbc_*` and backups to `duckdb`, `duckdb` / `duckdbstream` to `adbc_*`. Windows x64 and Linux x64 only. Db2 is a target only through `adbc_db2`; before 1.4 file imports (`duckdbstream`) use a native target",
                 "- Backup files (FastTransfer 1.1+): `backup_mssql` (SQL Server `.bak`) and `backup_rman` (Oracle RMAN backup sets) are read without restoring them and without a database, into an `adbc_*` target only. `server` is the directory of the backup files, `database` their names or patterns separated by `;`. Methods `None` and `Physical` only. Windows x64 and Linux x64 only",
                 "- `backup_mssql` (FastTransfer 1.1.6+): log backups (`.trn`) given with the full backup are applied, and `ASOF(ts:...)` / `ASOF(lsn:...)` at the end of the query reads the table at a point in time",
-                "- `backup_mssql` / `backup_rman` (FastTransfer 1.3+): `CHANGES(...)` after the table name in the query reads the changes of a table (`all`, `net` or `deletes_only`) between two points of its log",
+                "- `backup_mssql` / `backup_rman` (FastTransfer 1.3+): `CHANGES(...)` after the table name in the query reads the changes of a table (`all`, `net` or `deletes_only`) between two points of its log. With `MODE:net` and `load_mode` `Merge` (1.5+) they are applied to a copy of the table, deletes included",
                 "- Secret references (FastTransfer 1.2+): `{secret:<store>:<path>}` in place of any password, on every pair; `keyring` and `bao` (OpenBao / HashiCorp Vault) stores from 1.3",
             ]
         )
@@ -883,6 +889,7 @@ def create_tools(
             f"- Keyring / Bao Secret Stores: {'Yes' if caps.get('supports_secret_vaults') else 'No'}",
             f"- DuckDB with ADBC and Backup Types: {'Yes' if caps.get('supports_duckdb_arrow') else 'No'}",
             f"- Remote DuckDB (quack:): {'Yes' if caps.get('supports_duckdb_quack') else 'No'}",
+            f"- Merge Load Mode: {'Yes' if caps.get('supports_merge_load_mode') else 'No'}",
         ]
 
         return [TextContent(type="text", text="\n".join(response))]
@@ -1234,7 +1241,15 @@ def create_tools(
             "creates it from the source when it does not exist, and truncates it when it exists\n"
             "- With `Create`, `infer_data_type` sets how the column types are derived: `fast` (default, from the source metadata), "
             "`allvarchar` (every column as text) or `best` (profiling scan, Oracle sources and files read through DuckDB). "
-            "The created table has no key, index or constraint, and the target schema must exist"
+            "The created table has no key, index or constraint, and the target schema must exist\n"
+            "- `Merge` (FastTransfer 1.5+) updates the rows whose key is in the target and inserts the others, in one "
+            "transaction. The table must exist; the key is `key_columns` or its primary key; a duplicate or NULL key in the "
+            "source rows stops the run before the target is touched. The rows absent from the source are kept"
+            + (": only the changes of the backup, `CHANGES(..., MODE:net)`, delete rows (`map_method` `Name`, and each "
+               "run starts at the upper bound of the previous one)" if source_is_backup else "")
+            + ("\n- ClickHouse has no transaction: `Merge` only inserts into a `ReplacingMergeTree` ordered by the key (read it "
+               "with `FINAL`); another `MergeTree` needs `key_columns`, gets a delete then an insert, and is refused with replicas"
+               if target_type == "clickhousebulk" else "")
             + ("\n- MySQL target: it must be in strict mode, and a table above the 65,535-byte row limit is not created"
                if target_type == "mysqlbulk" else "")
         )
@@ -1467,6 +1482,17 @@ def _build_transfer_explanation(request: TransferRequest) -> str:
             f"Mode: CREATE{alias}: the target table is created from the source when it does not "
             f"exist (column types: {infer}), then loaded; when it exists it is TRUNCATED "
             f"(all existing data will be deleted) and loaded, its structure kept"
+        )
+    elif request.options.load_mode.value == MERGE_LOAD_MODE:
+        key = request.options.key_columns or "the primary key of the target table"
+        deletes = (
+            "the rows deleted in the source (__action D) are deleted from the target"
+            if changes_of(request.source.query, request.source.type.lower())
+            else "the target rows absent from the source are kept"
+        )
+        parts.append(
+            f"Mode: MERGE by key ({key}): the rows whose key is in the target are updated, the "
+            f"others are inserted, in one transaction; {deletes}. The target table must exist"
         )
     elif request.options.load_mode.value == "Truncate":
         parts.append(

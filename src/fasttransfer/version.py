@@ -64,6 +64,8 @@ class VersionCapabilities:
     supports_duckdb_arrow: bool = False
     # 1.4+: remote DuckDB, quack:<host>[:<port>] as the server
     supports_duckdb_quack: bool = False
+    # 1.5+: --loadmode Merge and --keycolumns
+    supports_merge_load_mode: bool = False
 
 
 # Parallel methods added after 0.16, with the first version that accepts them
@@ -107,6 +109,9 @@ BACKUP_CHANGES_MIN_VERSION = "1.3.0.0"
 SECRET_VAULTS_MIN_VERSION = "1.3.0.0"
 # DuckDB with an adbc_* or backup type, remote DuckDB (quack:)
 DUCKDB_ARROW_MIN_VERSION = "1.4.0.0"
+# --loadmode Merge, --keycolumns, set operations in the source query, and
+# --mapmethod the same way on every target
+MERGE_MIN_VERSION = "1.5.0.0"
 # log backups given as paths or URLs (uri=, adbc.arpemsbackup.path) are applied
 LOG_PATHS_MIN_VERSION = "1.2.4.0"
 
@@ -552,6 +557,13 @@ VERSION_REGISTRY["1.4.0.0"] = replace(
     VERSION_REGISTRY["1.3.0.0"], supports_duckdb_arrow=True, supports_duckdb_quack=True
 )
 
+# 1.5.0: --loadmode Merge with --keycolumns, the deletes of CHANGES(..., MODE:net)
+# applied to the target, UNION / WITH in the source query, --mapmethod the same way
+# on every target
+VERSION_REGISTRY["1.5.0.0"] = replace(
+    VERSION_REGISTRY["1.4.0.0"], supports_merge_load_mode=True
+)
+
 
 def check_version_compatibility(
     params: dict,
@@ -613,6 +625,9 @@ def check_version_compatibility(
                     f"A remote DuckDB (quack:, {side}) requires FastTransfer "
                     f"{DUCKDB_ARROW_MIN_VERSION}+, but detected version is {ver_str}"
                 )
+
+    # --loadmode Merge, --mapmethod Name and set operations (FastTransfer 1.5+)
+    warnings.extend(_merge_warnings(source, target, options, capabilities, ver_str))
 
     # --loadmode Create and --inferdatatype (FastTransfer 1.1+)
     load_mode = options.get("load_mode")
@@ -747,6 +762,41 @@ def check_version_compatibility(
             f"use_work_tables or upgrade to 1.0.0+"
         )
 
+    return warnings
+
+
+def _merge_warnings(
+    source: dict, target: dict, options: dict, capabilities: VersionCapabilities, ver_str: str
+) -> list:
+    """Load mode Merge, and what 1.5 changed in --mapmethod."""
+    warnings: list[str] = []
+    source_type = (source.get("type") or "").strip().lower()
+    target_type = (target.get("type") or "").strip().lower()
+    merges = options.get("load_mode") == "Merge"
+    if merges and not capabilities.supports_merge_load_mode:
+        warnings.append(
+            f"Load mode 'Merge' requires FastTransfer {MERGE_MIN_VERSION}+, but detected "
+            f"version is {ver_str}: load a staging table, then merge it in SQL, or upgrade"
+        )
+    elif options.get("key_columns") and not merges:
+        warnings.append(
+            f"key_columns is only used with load mode 'Merge': FastTransfer ignores it, with a "
+            f"warning, with load mode '{options.get('load_mode') or 'Append'}'"
+        )
+    elif merges and options.get("use_work_tables"):
+        warnings.append(
+            "use_work_tables is not used with load mode 'Merge', which has a staging table of its own"
+        )
+    if (
+        options.get("map_method") == "Name"
+        and not capabilities.supports_merge_load_mode
+        and (target_type == "pgsql" or (source_type == "pgcopy" and target_type == "pgcopy"))
+    ):
+        warnings.append(
+            f"map_method 'Name' from {source_type} to {target_type} can load values into the "
+            f"wrong columns, without an error, before FastTransfer {MERGE_MIN_VERSION} (detected "
+            f"version is {ver_str}): list the source columns in the order of the target, or upgrade"
+        )
     return warnings
 
 

@@ -139,7 +139,7 @@ class TestRegistry:
     def test_11_series_up_to_12_same_cli_surface(self):
         """1.1.4, 1.1.6 and 1.2.0 add no connection type, method or load mode."""
         latest = max(VERSION_REGISTRY, key=lambda v: tuple(int(x) for x in v.split(".")))
-        assert latest == "1.4.0.0"
+        assert latest == "1.5.0.0"
         for version in ("1.1.4.0", "1.1.6.0", "1.2.0.0"):
             caps = VERSION_REGISTRY[version]
             assert caps.source_types == VERSION_REGISTRY["1.1.0.0"].source_types
@@ -188,8 +188,8 @@ class TestRegistry:
 
 class TestCreateLoadMode:
     def test_load_modes(self):
-        """The four values of the 1.1.0 parser."""
-        assert {m.value for m in LoadMode} == {"Append", "Truncate", "Create", "Replace"}
+        """The values of the 1.1.0 parser, and Merge (1.5)."""
+        assert {m.value for m in LoadMode} == {"Append", "Truncate", "Create", "Replace", "Merge"}
         assert CREATE_LOAD_MODES == {"Create", "Replace"}
 
     def test_infer_data_type_values(self):
@@ -797,7 +797,7 @@ class TestPreviewTool:
         assert "tcp:" in source["server"]["description"]
         assert "tcp:" in target["server"]["description"]
         assert "Create" in target["table"]["description"]
-        assert options["load_mode"]["enum"] == ["Append", "Truncate", "Create", "Replace"]
+        assert options["load_mode"]["enum"] == ["Append", "Truncate", "Create", "Replace", "Merge"]
         assert "alias of Create" in options["load_mode"]["description"]
         assert sorted(options["infer_data_type"]["enum"]) == ["allvarchar", "best", "fast"]
         for variable in (
@@ -922,7 +922,7 @@ class TestDocVersions:
     def test_11_and_10_at_their_own_paths(self):
         """1.3 is the "latest" version of the site; 1.1 is at /1.1/, 1.0 at /1.0/."""
         aliases = DOC_URL_VERSION_ALIASES["fasttransfer"]
-        assert aliases == {"1.4": "latest"}
+        assert aliases == {"1.5": "latest"}
         assert DOC_URLS["fasttransfer"].format(version=aliases.get("1.1", "1.1")) == (
             "https://fasttransfer-docs.arpe.io/1.1/sitemap"
         )
@@ -932,7 +932,7 @@ class TestDocVersions:
 
     @pytest.mark.parametrize(
         "detected,expected",
-        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.4")],
+        [("1.1.0.0", "1.1"), ("1.1.6.0", "1.1"), ("1.0.0.0", "1.0"), ("0.18.2.0", "0.18"), (None, "1.5")],
     )
     def test_detected_version_maps_to_doc_version(self, detected, expected):
         assert best_version_for("fasttransfer", detected, FASTTRANSFER_DOC_VERSIONS) == expected
